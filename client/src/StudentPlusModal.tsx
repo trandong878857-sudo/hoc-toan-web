@@ -43,8 +43,9 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
         toast.error("Thanh toán chưa thành công", "Vui lòng thử lại hoặc dùng mã VietQR."); } else if (ord) { setReturnOrderCode(ord); setOpen(true); }
       params.delete("plus"); params.delete("order"); params.delete("payment"); const qs = params.toString();
       const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`; window.history.replaceState(window.history.state, "", nextUrl);
-    } catch { } }, [sessionToken, accessCode]); const applyPromo = useMutation({ mutationFn: (code: string) => api.validatePromoCode({ code,
-        scope: "student_plus", packageId: (status?.packages ?? []).find((p) => p.enabled)?.id, }), onSuccess: (res) => { if (res.valid && res.code) {
+    } catch { } }, [sessionToken, accessCode]); const [promoPkgId, setPromoPkgId] = useState<string>("");
+  const applyPromo = useMutation({ mutationFn: (vars: { code: string; packageId?: string }) => api.validatePromoCode({ code: vars.code,
+        scope: "student_plus", packageId: vars.packageId || promoPkgId || (status?.packages ?? []).find((p) => p.enabled)?.id, }), onSuccess: (res) => { if (res.valid && res.code) {
         setAppliedPromoCode(res.code); setPromoErr(""); setPromoMsg(`✓ Đã áp mã ${res.code} (${res.label || "ưu đãi"}) — giảm ngay khi tạo mã QR.`); } else {
         setAppliedPromoCode(""); setPromoMsg(""); setPromoErr(res.reason || "Mã ưu đãi không hợp lệ."); } }, onError: (err) => { setAppliedPromoCode("");
       setPromoMsg(""); setPromoErr(formatActionError(err)); }, }); const createOrder = useMutation({ mutationFn: (packageId: string) =>
@@ -234,7 +235,7 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
                       type="button"
                       className="secondary"
                       disabled={applyPromo.isPending || promoInput.trim().length < 3}
-                      onClick={() => applyPromo.mutate(promoInput.trim())}
+                      onClick={() => applyPromo.mutate({ code: promoInput.trim(), packageId: promoPkgId || enabledPackages[0]?.id })}
                     >
                       {applyPromo.isPending ? "Đang kiểm tra…" : "Áp dụng"}
                     </button>
@@ -288,7 +289,7 @@ export function StudentPlusModal({ sessionToken, accessCode, onUpgraded, }: { se
                   </div>) : null}
                 <div className="student-plus-pkg-grid">
                   {enabledPackages.map((pkg) => { const perDay = Math.max(100, Math.round(pkg.amountVnd / Math.max(1, pkg.days))); return (
-                      <article key={pkg.id} className="student-plus-pkg-card">
+                      <article key={pkg.id} className="student-plus-pkg-card" onClick={() => { if (promoPkgId !== pkg.id) { setPromoPkgId(pkg.id); if (promoInput.trim().length >= 3) applyPromo.mutate({ code: promoInput.trim(), packageId: pkg.id }); } }}>
                         {pkg.badge ? <span className="student-plus-pkg-badge">{typeof pkg.badge === "string" && (pkg.badge.includes("$") || pkg.badge.includes("\\")) ? <MathText>{pkg.badge}</MathText> : pkg.badge}</span> : null}
                         <h3>{pkg.label}</h3>
                         <div className="student-plus-pkg-price">{vnd.format(pkg.amountVnd)}</div>

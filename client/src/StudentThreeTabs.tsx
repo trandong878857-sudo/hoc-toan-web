@@ -364,7 +364,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
       const magicCid = Number(params.get("classroomCourseId") ?? 0); if (magicCid > 0) { params.delete("classroomCourseId"); const qs = params.toString();
         window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`); const matched = courses.find((c) => c.id === magicCid);
         if (!magicWelcome) { setMagicWelcome({ courseId: magicCid, courseTitle: matched?.title ?? `Khóa học đã mở #${magicCid}`,
-            orderCode: params.get("order")?.toUpperCase() ?? "", studentName: (data.profile as any)?.name ?? "em", studentEmail: (data.profile as any)?.email ?? "",
+            orderCode: params.get("order")?.toUpperCase() ?? "", studentName: data.student?.name ?? "em", studentEmail: data.student?.email ?? "",
             hasPassword: true, }); } } } catch {} }, []); const closeAddCodeBox = () => { setShowAddCode(false); onCloseAddCode?.(); };
   const [classCode, setClassCode] = useState(() => { try { return new URLSearchParams(window.location.search).get("join")?.toUpperCase() ?? ""; } catch {
       return ""; } }); const [lookedUp, setLookedUp] = useState(false); const [activationCode, setActivationCode] = useState("");
@@ -412,7 +412,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
           <span>Mã lớp (6 ký tự) hoặc Mã vào lớp trong Email (HT...)</span>
           <input
             value={classCode}
-            onChange={(e) => { setClassCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 22)); setLookedUp(false); }}
+            onChange={(e) => { setClassCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 22)); setLookedUp(false); }}
             minLength={6}
             maxLength={22}
             placeholder="Ví dụ: K7M2QX hoặc HTHGRYXF6M"
@@ -490,7 +490,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
             Chào {magicWelcome.studentName || "em"}, gói “{magicWelcome.courseTitle}” đã sẵn sàng!
           </h2>
           <div style={{ fontSize: 13.5, color: "#334155" }}>
-            Tài khoản đang học: <b>{magicWelcome.studentEmail || (data.profile as any)?.email || "Đã đăng nhập"}</b>
+            Tài khoản đang học: <b>{magicWelcome.studentEmail || data.student?.email || "Đã đăng nhập"}</b>
             {magicWelcome.orderCode ? (<>
                 {" "}· Mã vào lớp / Mã đơn: <code style={{ fontWeight: 800, color: "#1d4ed8" }}>{magicWelcome.orderCode}</code>
               </>) : null}

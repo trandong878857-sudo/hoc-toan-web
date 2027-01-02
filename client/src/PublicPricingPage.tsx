@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"; import { MathText } from "./MathText";
 import { useMutation, useQuery } from "@tanstack/react-query"; import { api, getTeacherToken, type ApiResponse } from "./api"; import {
   HIDDEN_BLOCK_FALLBACK_MESSAGE, LegalFooter, PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter";
-import { OtpSixDigitsInput } from "./OtpSixDigitsInput"; import { QrCodeImage } from "./QrCode"; import { formatActionError, toast } from "./Toast";
+import { OtpSixDigitsInput } from "./OtpSixDigitsInput"; import { QrCodeImage } from "./QrCode"; import { saveOrderClaimTokenLocalV36 } from "./CheckoutSepayV34"; import { formatActionError, toast } from "./Toast";
 import { useEscapeDismiss } from "./useEscapeDismiss"; type GuestOrMemberPlusCheckout = ApiResponse<typeof api, "createGuestOrMemberPlusOrder">;
 const PENDING_CHECKOUT_STORAGE_KEY = "ht-pending-checkout"; const POST_CHECKOUT_BANNER_KEY = "ht-post-checkout-banner";
 const vnd = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0, }); type SelectedPlan = | { kind: "student_plus";
@@ -31,7 +31,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
   const hasStudentCreds = Boolean(studentSession || studentCode);
   const pricingWorkspaceQuery = useQuery({ queryKey: ["workspace"], queryFn: () => api.getWorkspace({}), staleTime: 30_000 });
   const hasTeacherCreds = Boolean(pricingWorkspaceQuery.data?.teacher || pricingWorkspaceQuery.data?.isOwner || getTeacherToken());
-  const applyPromo = useMutation({ mutationFn: (vars: { code: string; packageId: string }) => api.validatePromoCode({ code: vars.code, scope: "student_plus",
+  const applyPromo = useMutation({ mutationFn: (vars: { code: string; packageId: string; scope?: "student_plus" | "shuffle" }) => api.validatePromoCode({ code: vars.code, scope: vars.scope ?? (selectedPlan?.kind === "teacher_plan" ? "shuffle" : "student_plus"),
         packageId: vars.packageId, buyerEmail: guestEmail.trim() || undefined, }), onSuccess: (res) => { if (res.valid && res.code) { setPromoError("");
         setAppliedPromo({ code: res.code, label: res.label || "Đã áp dụng ưu đãi", originalAmountVnd: res.originalAmountVnd,
           discountAmountVnd: res.discountAmountVnd, finalAmountVnd: res.finalAmountVnd, }); } else { setAppliedPromo(null);
@@ -40,7 +40,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
         accessCode: studentCode || undefined, packageId, promoCode: appliedPromo?.code || undefined, ...(!hasStudentCreds ? { learnerName: guestName.trim(),
               learnerEmail: guestEmail.trim(), guestGrade, }
           : {}), }), onSuccess: (res) => { setCheckoutError(""); setPaidDone(false); setAuthVerifyInfo(null); setStudentCheckout(res);
-      if (res.checkoutClaimToken) { try { window.sessionStorage.setItem(`ht-claim-${res.orderCode}`, res.checkoutClaimToken); } catch { } } },
+      if (res.checkoutClaimToken) { saveOrderClaimTokenLocalV36(res.orderCode, res.checkoutClaimToken); } },
     onError: (err) => { const msg = formatActionError(err); setCheckoutError(msg); toast.error("Chưa khởi tạo được thanh toán", msg); }, });
   const verifyExistingOtp = useMutation({ mutationFn: () => api.verifyEmailLoginCode({ email: authVerifyInfo?.email ?? "", code: verifyOtp.trim() }),
     onSuccess: (res) => { toast.success("Đăng nhập thành công!", "Gói dịch vụ đã được mở khóa trên tài khoản của em."); onStudentSession?.(res.sessionToken);
@@ -82,7 +82,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
     setPaidDone(false); setAuthVerifyInfo(null); setVerifyOtp(""); setVerifyPassword(""); }; useEscapeDismiss(selectedPlan !== null, closeModal);
   const openOrderModal = (plan: SelectedPlan) => { setSelectedPlan(plan); setConsentChecked(false); setReviewNoticed(false); setStudentCheckout(null);
     setTeacherCheckout(null); setCheckoutError(""); setPaidDone(false); setAuthVerifyInfo(null); setAppliedPromo(null); setPromoError("");
-    if (plan.kind === "student_plus" && promoCodeInput.trim().length >= 3) { applyPromo.mutate({ code: promoCodeInput.trim(), packageId: plan.id }); } };
+    if (promoCodeInput.trim().length >= 3) { applyPromo.mutate({ code: promoCodeInput.trim(), packageId: plan.id, scope: plan.kind === "teacher_plan" ? "shuffle" : "student_plus" }); } };
   const handleConfirmOrder = () => { if (!selectedPlan || !consentChecked || !cfg) return; setCheckoutError(""); if (cfg.commerceMode === "review") {
       setReviewNoticed(true); return; }
     if (cfg.commerceMode === "hidden") { setCheckoutError(cfg.hiddenBlockMessage || HIDDEN_BLOCK_FALLBACK_MESSAGE); return; }

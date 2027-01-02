@@ -40,12 +40,14 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
     const prev = history[history.length - 1]!; setFuture((f) => [items, ...f]); setHistory((h) => h.slice(0, -1)); setItems(prev); }; const handleRedo = () => {
     if (!future.length) return; const next = future[0]!; setHistory((h) => [...h, items]); setFuture((f) => f.slice(1)); setItems(next); }; useEffect(() => {
     if (seedExpressions && seedExpressions.length > 0) { const seeded = makeInitialItems(seedExpressions); setItems(seeded);
-      setActiveId(seeded[0]?.id ?? "e_1"); setPinnedPts([]); } }, [seedExpressions]); useEffect(() => { if (!playingSliderId) return; let dir = 1;
-    const timer = window.setInterval(() => { setItems((prev) => prev.map((it) => { if (it.id !== playingSliderId) return it;
+      setActiveId(seeded[0]?.id ?? "e_1"); setPinnedPts([]); } }, [seedExpressions]); const sliderDirRef = useRef<number>(1); useEffect(() => { sliderDirRef.current = 1; if (!playingSliderId) return;
+    const timer = window.setInterval(() => { let nextDir = sliderDirRef.current;
+      setItems((prev) => prev.map((it) => { if (it.id !== playingSliderId) return it;
           const m = /^([a-df-wzA-DF-WZ])\s*=\s*(-?\d+(?:\.\d+)?)$/.exec(it.raw.trim()); if (!m) return it; const lo = it.sliderMin ?? -10;
-          const hi = it.sliderMax ?? 10; const st = it.sliderStep ?? 0.2; let v = Number(m[2]) + dir * st; if (v >= hi) { v = hi; dir = -1;
-          } else if (v <= lo) { v = lo; dir = 1; }
-          return { ...it, raw: `${m[1]} = ${Number(v.toFixed(3))}` }; }),); }, 90); return () => window.clearInterval(timer); }, [playingSliderId]);
+          const hi = it.sliderMax ?? 10; const st = it.sliderStep ?? 0.2; let v = Number(m[2]) + sliderDirRef.current * st; if (v >= hi) { v = hi; nextDir = -1;
+          } else if (v <= lo) { v = lo; nextDir = 1; }
+          return { ...it, raw: `${m[1]} = ${Number(v.toFixed(3))}` }; }),);
+      window.setTimeout(() => { sliderDirRef.current = nextDir; }, 0); }, 90); return () => window.clearInterval(timer); }, [playingSliderId]);
   const { evaluated, env } = useMemo(() => evaluateSatWorkspace(items, degMode), [items, degMode]);
   const missingSliders = useMemo(() => extractMissingSliderParams(items, env), [items, env]); const specialPoints = useMemo(() => {
     return detectSatSpecialPoints(evaluated, items, { xMin: view.cx - view.scale, xMax: view.cx + view.scale, yMin: view.cy - view.scale,
@@ -74,7 +76,9 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
     if (xMin <= 0 && 0 <= xMax) { const px0 = toPxX(0); ctx.beginPath(); ctx.moveTo(px0, 0); ctx.lineTo(px0, H); ctx.stroke(); }
     if (showAxisNums) { ctx.fillStyle = "#475569"; ctx.font = "600 11px system-ui, -apple-system, sans-serif";
       for (let gx = Math.floor(xMin / gridStep) * gridStep; gx <= xMax; gx += gridStep) { if (Math.abs(gx) > gridStep * 0.1) { const lbl = fmtSatNumber(gx, 3);
-          ctx.fillText(lbl, toPxX(gx) - ctx.measureText(lbl).width * 0.5, axisY + 13); } }
+          const tw = ctx.measureText(lbl).width;
+          const clampedX = Math.max(4, Math.min(W - tw - 4, toPxX(gx) - tw * 0.5));
+          ctx.fillText(lbl, clampedX, axisY + 13); } }
       for (let gy = Math.floor(yMin / gridStep) * gridStep; gy <= yMax; gy += gridStep) { if (Math.abs(gy) > gridStep * 0.1) {
           ctx.fillText(fmtSatNumber(gy, 3), axisX + 5, toPxY(gy) + 4); } } }
     evaluated.forEach((ev, idx) => { const it = items[idx]; if (!it?.visible) return; if (ev.kind === "inequality_xy" && ev.fnXY) { const step = 4; ctx.save();
@@ -149,7 +153,6 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
     if (!dragRef.current) return; const dxPx = e.clientX - dragRef.current.startX; const dyPx = e.clientY - dragRef.current.startY;
     if (Math.hypot(dxPx, dyPx) > 4) dragRef.current.moved = true; const unitsPerPx = (view.scale * 2) / W; setView((prev) => ({ ...prev,
       cx: dragRef.current!.cx - dxPx * unitsPerPx, cy: dragRef.current!.cy + dyPx * unitsPerPx, })); }; const handleCanvasPointerUp = () => {
-    if (dragRef.current && !dragRef.current.moved) { setPinnedPts([]); }
     dragRef.current = null; }; const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => { e.preventDefault(); const factor = e.deltaY > 0 ? 1.18 : 0.85;
     setView((prev) => ({ ...prev, scale: Math.max(0.2, Math.min(1000, prev.scale * factor)) })); }; const addExpressionItem = (prefill = "") => {
     const newId = `e_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`; commitItems((prev) => [...prev, { id: newId, itemKind: "expression",
@@ -384,10 +387,17 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                               >
                                 ⊞
                               </button>) : null}
-                            {items.length > 1 ? (<button
+                            {(items.length > 1 || it.raw.length > 0) ? (<button
                                 type="button"
-                                aria-label="Xóa dòng"
-                                onClick={() => commitItems((prev) => prev.filter((x) => x.id !== it.id))}
+                                aria-label={items.length > 1 ? "Xóa dòng" : "Xóa biểu thức"}
+                                onClick={() => {
+                                  if (items.length > 1) {
+                                    commitItems((prev) => prev.filter((x) => x.id !== it.id));
+                                  } else {
+                                    commitItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, raw: "", showTable: false } : x)));
+                                    inputRefs.current[it.id]?.focus();
+                                  }
+                                }}
                                 style={{ border: "none", background: "transparent", color: "#94a3b8", fontWeight: 800, fontSize: 13, cursor: "pointer", padding: "0 3px" }}
                               >
                                 ✕

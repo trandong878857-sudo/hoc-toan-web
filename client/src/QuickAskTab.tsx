@@ -181,7 +181,8 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
     if (!file.type.startsWith("image/")) { toast.error("Chỉ nhận tệp ảnh", "Hãy chọn ảnh bài tập (JPG, PNG, WEBP)."); return; }
     if (file.size > 15 * 1024 * 1024) { toast.error("Ảnh quá lớn", "Hãy chọn ảnh dưới 15MB."); return; }
-    const url = URL.createObjectURL(file); setRawCropUrl(url); };
+    const url = URL.createObjectURL(file); setRawCropUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; }); };
+  useEffect(() => () => { if (rawCropUrl) URL.revokeObjectURL(rawCropUrl); }, [rawCropUrl]);
   const activeThreadId = draftThreadActive ? undefined : (selectedThreadId ?? stateQuery.data?.activeThreadId ?? undefined);
   const messages = draftThreadActive ? [] : (stateQuery.data?.messages ?? []); const threads = stateQuery.data?.threads ?? [];
   const quota = stateQuery.data?.quota; const askMutation = useMutation({ mutationFn: () => api.askQuickMathTutor({ askMode, ...creds, threadId: activeThreadId,

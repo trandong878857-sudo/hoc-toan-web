@@ -1,4 +1,4 @@
-import { useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
+import { useEffect, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
 import { SCHOOL_EXAM_TERM_LABELS, type SchoolExamTermKind } from "./examDates"; import { formatActionError, toast } from "./Toast";
 import { useEscapeDismiss } from "./useEscapeDismiss"; export type FeedbackCategory = | "wrong_answer" | "tex_display" | "video_issue" | "feature_idea"
   | "other"; export type FeedbackTargetKind = | "bank_question" | "library_question" | "casio_skill" | "solution_video" | "app";
@@ -96,8 +96,9 @@ export function StudentFeedbackButton({ targetKind, targetId, contextLabel, acce
           </section>
         </div>) : null}
     </>); }
-export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) { const queryClient = useQueryClient();
-  const [adminTab, setAdminTab] = useState<"reports" | "comments">("reports"); const [statusFilter, setStatusFilter] = useState<"all" | FeedbackStatus>("all");
+export function AdminFeedbackPanel({ isOwner = false, initialTab = "reports" }: { isOwner?: boolean; initialTab?: "reports" | "comments" | "schedules" }) { const queryClient = useQueryClient();
+  const [adminTab, setAdminTab] = useState<"reports" | "comments" | "schedules">(initialTab);
+  useEffect(() => { setAdminTab(initialTab); }, [initialTab]); const [statusFilter, setStatusFilter] = useState<"all" | FeedbackStatus>("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | FeedbackCategory>("all");
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({}); const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [schoolName, setSchoolName] = useState(""); const [schoolGrade, setSchoolGrade] = useState<"all" | "10" | "11" | "12">("all");
@@ -141,7 +142,7 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
           </p>
         </div>
       </header>
-      <nav className="bank-tabs cols-2" aria-label="Chuyển mục Góp ý và Bình luận Video">
+      <nav className="bank-tabs" style={{ display: "flex", flexWrap: "wrap", gap: 8 }} aria-label="Chuyển mục Góp ý, Bình luận Video và Lịch thi trường">
         <button
           type="button"
           className={adminTab === "reports" ? "active" : ""}
@@ -158,8 +159,55 @@ export function AdminFeedbackPanel({ isOwner = false }: { isOwner?: boolean }) {
         >
           💬 Bình luận Video{videoCommentsQuery.data?.totalCount ? ` (${videoCommentsQuery.data.totalCount})` : ""}
         </button>
+        {isOwner ? (<button
+          type="button"
+          className={adminTab === "schedules" ? "active" : ""}
+          aria-pressed={adminTab === "schedules"}
+          onClick={() => setAdminTab("schedules")}
+        >
+          📅 Lịch thi các trường{schedulesQuery.data?.schedules?.length ? ` (${schedulesQuery.data.schedules.length})` : ""}
+        </button>) : null}
       </nav>
-      {adminTab === "comments" ? (videoCommentsQuery.isPending ? (<div className="loading">Đang tải bình luận video…</div>) : videoCommentsQuery.error ? (
+      {adminTab === "schedules" && isOwner ? (<div style={{ display: "grid", gap: 12, marginTop: 8 }}>
+        <div className="data-panel" style={{ display: "grid", gap: 10 }}>
+          <b>📅 Thêm / Cập nhật Lịch thi Học kỳ &amp; Giữa kỳ theo Trường THPT</b>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+            <input value={schoolName} onChange={(e) => setSchoolName(e.target.value)} placeholder="Tên trường (VD: THPT Chuyên Lê Hồng Phong)" />
+            <select value={schoolGrade} onChange={(e) => setSchoolGrade(e.target.value as any)}>
+              <option value="all">Cả 3 khối 10–11–12</option>
+              <option value="10">Khối 10</option>
+              <option value="11">Khối 11</option>
+              <option value="12">Khối 12</option>
+            </select>
+            <select value={schoolExamKind} onChange={(e) => setSchoolExamKind(e.target.value as SchoolExamTermKind)}>
+              <option value="GK1">Giữa học kỳ 1 (GK1)</option>
+              <option value="HK1">Cuối học kỳ 1 (HK1)</option>
+              <option value="GK2">Giữa học kỳ 2 (GK2)</option>
+              <option value="HK2">Cuối học kỳ 2 (HK2)</option>
+            </select>
+            <input type="date" value={schoolExamDate} onChange={(e) => setSchoolExamDate(e.target.value)} />
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input style={{ flex: "1 1 240px" }} value={schoolNote} onChange={(e) => setSchoolNote(e.target.value)} placeholder="Ghi chú phạm vi bài thi (tùy chọn)…" />
+            <button type="button" className="primary" disabled={saveScheduleMut.isPending || !schoolName.trim() || !schoolExamDate.trim()} onClick={() => saveScheduleMut.mutate()}>
+              {saveScheduleMut.isPending ? "Đang lưu…" : "+ Lưu lịch thi trường"}
+            </button>
+          </div>
+        </div>
+        {(schedulesQuery.data?.schedules ?? []).length === 0 ? (<div className="inline-empty"><b>Chưa có lịch thi trường nào được cấu hình.</b><span>Thêm lịch thi phía trên để hệ thống nhắc ôn đúng ngày cho học sinh trường đó.</span></div>) : (
+          <div className="feedback-report-list">
+            {(schedulesQuery.data?.schedules ?? []).map((sc: any) => (
+              <article key={sc.id} className="feedback-report-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <b>{sc.schoolName}</b> · <span className="library-chip strong">{sc.examKind}</span> · <span className="library-chip">{sc.grade === "all" ? "Khối 10–12" : `Khối ${sc.grade}`}</span> · <b>Ngày thi: {sc.examDate}</b>
+                  {sc.note ? <div className="form-note">{sc.note}</div> : null}
+                </div>
+                <button type="button" className="text-button muted" disabled={deleteScheduleMut.isPending} onClick={() => deleteScheduleMut.mutate(sc.id)}>Xóa</button>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>) : adminTab === "comments" ? (videoCommentsQuery.isPending ? (<div className="loading">Đang tải bình luận video…</div>) : videoCommentsQuery.error ? (
           <p className="error">{formatActionError(videoCommentsQuery.error)}</p>) : (videoCommentsQuery.data?.comments.length ?? 0) === 0 ? (
           <div className="inline-empty">
             <b>Chưa có bình luận nào trên video.</b>

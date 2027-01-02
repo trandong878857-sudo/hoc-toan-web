@@ -16,9 +16,12 @@ import { useCallback, useEffect, useState } from "react"; import { createPortal 
 import { toast } from "./Toast"; export type ShareFrameKind = "casio" | "cau-hoi" | "kien-thuc"; export interface ShareFrameButtonProps { type: ShareFrameKind;
   slug?: string; questionId?: number; calc?: "580" | "880"; title?: string; subtitle?: string; stemTex?: string; compact?: boolean; label?: string;
   className?: string; disabled?: boolean; }
-const questionSlugCache = new Map<number, string | null>(); function clientLatexToPlain(tex: string, maxLen = 220): string { const s = String(tex ?? "")
+const questionSlugCache = new Map<number, string | null>(); function clientLatexToPlain(tex: string, maxLen = 220): string {
+  let pre = String(tex ?? "").replace(/@@TIKZ@@[\s\S]*?@@(?:END_TIKZ|\/TIKZ)@@/g, " [Hình vẽ] ").replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g, " [Hình vẽ] ");
+  for (let p = 0; p < 3; p++) { pre = pre.replace(/\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)").replace(/\\sqrt\{([^{}]+)\}/g, "√($1)"); }
+  const s = pre
     .replace(/\\\[|\\\]|\\\(|\\\)/g, " ") .replace(/\$\$?/g, "") .replace(/\\overrightarrow\{([^{}]+)\}/g, "vectơ $1")
-    .replace(/\\vec\{([^{}]+)\}/g, "vectơ $1") .replace(/\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)") .replace(/\\sqrt\{([^{}]+)\}/g, "√($1)")
+    .replace(/\\vec\{([^{}]+)\}/g, "vectơ $1")
     .replace(/\\(?:text|mathrm|textbf|textit|mathbf)\{([^{}]+)\}/g, "$1") .replace(/\\mathbb\{R\}/g, "ℝ") .replace(/\\mathbb\{N\}/g, "ℕ")
     .replace(/\\mathbb\{Z\}/g, "ℤ") .replace(/\\leqslant|\\leq|\\le/g, "≤") .replace(/\\geqslant|\\geq|\\ge/g, "≥") .replace(/\\neq|\\ne/g, "≠")
     .replace(/\\pm/g, "±") .replace(/\\times/g, "×") .replace(/\\cdot/g, "·") .replace(/\\infty/g, "∞") .replace(/\\Leftrightarrow|\\iff/g, "⇔")
