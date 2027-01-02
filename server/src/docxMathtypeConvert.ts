@@ -13,16 +13,23 @@ export function unzipDocx(zipBytes: Uint8Array): Map<string, Uint8Array> { const
   let eocdPos = -1; const minPos = Math.max(0, zipBytes.length - 65557); for (let i = zipBytes.length - 22; i >= minPos; i -= 1) {
     if (dv.getUint32(i, true) === 0x06054b50) { eocdPos = i; break; } }
   if (eocdPos < 0) throw new Error("Tệp không phải gói ZIP/.docx hợp lệ (thiếu EOCD)."); const entryCount = dv.getUint16(eocdPos + 10, true);
+  if (entryCount > 1500) throw new Error("Tệp .docx chứa quá nhiều mục bên trong (nghi ngờ nén bất thường).");
+  const MAX_SINGLE_UNCOMP = 64 * 1024 * 1024; const MAX_TOTAL_UNCOMP = 128 * 1024 * 1024; let totalUncomp = 0;
   const cdOffset = dv.getUint32(eocdPos + 16, true); const files = new Map<string, Uint8Array>(); let pos = cdOffset;
   for (let idx = 0; idx < entryCount && pos + 46 <= zipBytes.length; idx += 1) { if (dv.getUint32(pos, true) !== 0x02014b50) break;
     const method = dv.getUint16(pos + 10, true); const compSize = dv.getUint32(pos + 20, true); const uncompSize = dv.getUint32(pos + 24, true);
     const nameLen = dv.getUint16(pos + 28, true); const extraLen = dv.getUint16(pos + 30, true); const commentLen = dv.getUint16(pos + 32, true);
     const localOffset = dv.getUint32(pos + 42, true); const name = new TextDecoder("utf-8").decode(zipBytes.subarray(pos + 46, pos + 46 + nameLen));
-    pos += 46 + nameLen + extraLen + commentLen; if (name.endsWith("/")) continue;
+    pos += 46 + nameLen + extraLen + commentLen; if (name.endsWith("/") || name.includes("..")) continue;
+    if (uncompSize > MAX_SINGLE_UNCOMP || totalUncomp + uncompSize > MAX_TOTAL_UNCOMP) {
+      throw new Error("Dung lượng giải nén của tệp .docx vượt ngưỡng an toàn (chống Zip-Bomb).");
+    }
     if (localOffset + 30 > zipBytes.length || dv.getUint32(localOffset, true) !== 0x04034b50) { throw new Error(`Mục ZIP bị hỏng tại ${name}.`); }
     const localNameLen = dv.getUint16(localOffset + 26, true); const localExtraLen = dv.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen; const compSlice = zipBytes.subarray(dataStart, dataStart + compSize); if (method === 0) {
-      files.set(name, new Uint8Array(compSlice.subarray(0, uncompSize))); } else if (method === 8) { const inflated = inflateRawSync(compSlice);
+      const outArr = new Uint8Array(compSlice.subarray(0, uncompSize)); totalUncomp += outArr.byteLength; files.set(name, outArr);
+    } else if (method === 8) { const inflated = inflateRawSync(compSlice, { maxOutputLength: MAX_SINGLE_UNCOMP });
+      totalUncomp += inflated.byteLength; if (totalUncomp > MAX_TOTAL_UNCOMP) throw new Error("Dung lượng giải nén vượt ngưỡng an toàn.");
       files.set(name, new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength)); } else {
       throw new Error(`Phương thức nén ZIP không hỗ trợ (${method}) ở phần ${name}.`); } }
   return files; }
@@ -33,7 +40,7 @@ export function zipDocx(entriesMap: Map<string, Uint8Array>): Uint8Array { inter
   for (const name of orderedNames) { if (name.includes("..")) continue; const raw = entriesMap.get(name)!; const nameBytes = new TextEncoder().encode(name);
     const deflated = deflateRawSync(raw, { level: 9 }); const comp = new Uint8Array(deflated.buffer, deflated.byteOffset, deflated.byteLength);
     const crc = computeCrc32(raw); list.push({ nameBytes, raw, comp, crc, offset }); offset += 30 + nameBytes.length + comp.length; }
-  const dosTime = 0; const dosDate = ((2026 - 1980) << 9) | (1 << 5) | 1; const chunks: Uint8Array[] = []; for (const item of list) {
+  const nowD = new Date(); const dosTime = (nowD.getHours() << 11) | (nowD.getMinutes() << 5) | (nowD.getSeconds() >> 1); const dosDate = ((Math.max(1980, nowD.getFullYear()) - 1980) << 9) | ((nowD.getMonth() + 1) << 5) | nowD.getDate(); const chunks: Uint8Array[] = []; for (const item of list) {
     const local = new Uint8Array(30); const dv = new DataView(local.buffer); dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, 20, true);
     dv.setUint16(6, 0x0800, true); dv.setUint16(8, 8, true); dv.setUint16(10, dosTime, true); dv.setUint16(12, dosDate, true); dv.setUint32(14, item.crc, true);
     dv.setUint32(18, item.comp.length, true); dv.setUint32(22, item.raw.length, true); dv.setUint16(26, item.nameBytes.length, true); dv.setUint16(28, 0, true);
@@ -54,7 +61,10 @@ function parseMiniXml(xml: string): XmlMiniNode | null { const stack: XmlMiniNod
       if (top) top.text += decodeEntities(xml.slice(pos)); break; }
     if (lt > pos) { const top = stack[stack.length - 1]; if (top) top.text += decodeEntities(xml.slice(pos, lt)); }
     if (xml.startsWith("<!--", lt)) { const end = xml.indexOf("-->", lt + 4); if (end < 0) break; pos = end + 3; continue; }
-    const gt = xml.indexOf(">", lt + 1); if (gt < 0) break; const raw = xml.slice(lt + 1, gt).trim(); pos = gt + 1; if (!raw || raw.startsWith("?")) continue;
+    let gt = -1; let quoteCh = ""; for (let qi = lt + 1; qi < xml.length; qi += 1) {
+      const qc = xml[qi]!; if (quoteCh) { if (qc === quoteCh) quoteCh = ""; } else if (qc === '"' || qc === "'") { quoteCh = qc; } else if (qc === ">") { gt = qi; break; }
+    }
+    if (gt < 0) break; const raw = xml.slice(lt + 1, gt).trim(); pos = gt + 1; if (!raw || raw.startsWith("?")) continue;
     if (raw.startsWith("/")) { const cname = raw.slice(1).trim().replace(/^.*:/, ""); while (stack.length) { const popped = stack.pop()!;
         if (!stack.length) root = popped; if (popped.tag === cname) break; }
       continue; }

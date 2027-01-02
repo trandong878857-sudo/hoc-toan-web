@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm"; import { z } from "zod"; export type GradeCode = "10" | "11" | "12";
-export type PrecisionTermCode = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA"; export type FormulaTier = "core" | "fast_trick" | "param_m";
+export type PrecisionTermCode = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA" | "VSAT"; export type FormulaTier = "core" | "fast_trick" | "param_m";
 export interface ChapterCatalogItem { chapterNumber: number; title: string; lessons: Array<{ n: number; code: string; title: string }>; }
 export const PRECISION_CHAPTERS: Record<GradeCode, ChapterCatalogItem[]> = { "10": [{ chapterNumber: 1, title: "Mệnh đề và tập hợp", lessons: [
         { n: 1, code: "10.1", title: "Mệnh đề" }, { n: 2, code: "10.2", title: "Tập hợp và các phép toán trên tập hợp" },], }, { chapterNumber: 2,
@@ -116,7 +116,9 @@ export function stripDiacriticsLower(raw: string): string { return String(raw ??
     .replace(/Đ/g, "d") .toLowerCase() .replace(/\s+/g, " ") .trim(); }
 export function isHscaExamContent(title: string, examType: string): boolean { const hay = stripDiacriticsLower(`${title} ${examType}`);
   return /(?:^|[^a-z0-9])(?:h-?sca|h\s+sca)(?:$|[^a-z0-9])|chuyen\s*biet/i.test(hay); }
-export function isVactExamContent(title: string, examType: string): boolean { if (isHscaExamContent(title, examType)) return false;
+export function isVsatExamContent(title: string, examType: string): boolean { const hay = stripDiacriticsLower(`${title} ${examType}`);
+  return /(?:^|[^a-z0-9])(?:v-?sat|v\s+sat)(?:$|[^a-z0-9])|danh\s*gia\s*dau\s*vao/i.test(hay); }
+export function isVactExamContent(title: string, examType: string): boolean { if (isHscaExamContent(title, examType) || isVsatExamContent(title, examType)) return false;
   const hay = stripDiacriticsLower(`${title} ${examType}`);
   return /(?:^|[^a-z0-9])(?:v-?act|v\s+act|dgnl|danh\s*gia\s*nang\s*luc|hsa|tsa)(?:$|[^a-z0-9])/i.test(hay); }
 const COMPREHENSIVE_GRADE12_RE =
@@ -130,7 +132,7 @@ const EXPLICIT_GRADE10_RE =
 const COMPREHENSIVE_PERIODIC_RE =
   /(?:giua\s*(?:hoc\s*)?k[iy]|cuoi\s*(?:hoc\s*)?k[iy]|hoc\s*k[iy]|(?:^|[^a-z0-9])(?:gk\s*[12i]|hk\s*[12i]|ck\s*[12i])(?:$|[^a-z0-9])|tong\s*hop|thi\s*thu)/i;
 export function inferExamTermFromContent(title: string, examType: string): PrecisionTermCode | "" { const hay = stripDiacriticsLower(`${examType} ${title}`);
-  if (isHscaExamContent(title, examType)) return "HSCA"; if (isVactExamContent(title, examType)) return "VACT"; if (COMPREHENSIVE_GRADE12_RE.test(hay)) {
+  if (isHscaExamContent(title, examType)) return "HSCA"; if (isVsatExamContent(title, examType)) return "VSAT"; if (isVactExamContent(title, examType)) return "VACT"; if (COMPREHENSIVE_GRADE12_RE.test(hay)) {
     return "THPT"; }
   if (/(?:(?:^|[^a-z0-9])gk\s*(?:1|i)(?:$|[^a-z0-9])|giua\s*(?:hoc\s*)?k[iy]\s*(?:1|i)(?:$|[^a-z0-9]))/i.test(hay)) return "GK1";
   if (/(?:(?:^|[^a-z0-9])gk\s*(?:2|ii)(?:$|[^a-z0-9])|giua\s*(?:hoc\s*)?k[iy]\s*(?:2|ii)(?:$|[^a-z0-9]))/i.test(hay)) return "GK2";
@@ -175,10 +177,10 @@ export interface ResolvedExamGradeScope { grade: GradeCode | ""; maxGrade: Grade
 export function resolveExamGradeAndScope(opts: { title: string; examType: string; examTypeGrade?: string | null; inferredGrade?: string | null;
   inferredTerm?: string | null; bankGrades?: string[]; knowledgeCodes?: string[]; prompts?: string[]; }): ResolvedExamGradeScope {
   const titleFold = stripDiacriticsLower(opts.title); const header = stripDiacriticsLower(`${opts.examType} ${opts.title}`);
-  const isHsca = isHscaExamContent(opts.title, opts.examType); const isVact = !isHsca && isVactExamContent(opts.title, opts.examType);
-  const termFromContent = inferExamTermFromContent(opts.title, opts.examType); const term = isHsca ? "HSCA"
-    : (((opts.inferredTerm ?? "").trim() as PrecisionTermCode | "") || termFromContent); const isComprehensiveTitle = isHsca || isVact ||
-    COMPREHENSIVE_GRADE12_RE.test(header) || COMPREHENSIVE_PERIODIC_RE.test(header) || term === "THPT" || term === "VACT" || term === "HSCA" ||
+  const isHsca = isHscaExamContent(opts.title, opts.examType); const isVsat = !isHsca && isVsatExamContent(opts.title, opts.examType); const isVact = !isHsca && !isVsat && isVactExamContent(opts.title, opts.examType);
+  const termFromContent = inferExamTermFromContent(opts.title, opts.examType); const term = isHsca ? "HSCA" : isVsat ? "VSAT"
+    : (((opts.inferredTerm ?? "").trim() as PrecisionTermCode | "") || termFromContent); const isComprehensiveTitle = isHsca || isVsat || isVact ||
+    COMPREHENSIVE_GRADE12_RE.test(header) || COMPREHENSIVE_PERIODIC_RE.test(header) || term === "THPT" || term === "VACT" || term === "HSCA" || term === "VSAT" ||
     term === "GK1" || term === "HK1" || term === "GK2" || term === "HK2"; let highestItemGrade: GradeCode | "" = ""; const validBankGrades: GradeCode[] = [];
   for (const bg of opts.bankGrades ?? []) { if (bg === "10" || bg === "11" || bg === "12") { validBankGrades.push(bg);
       highestItemGrade = maxGradeCode(highestItemGrade, bg); } }
@@ -186,14 +188,14 @@ export function resolveExamGradeAndScope(opts: { title: string; examType: string
       highestItemGrade = maxGradeCode(highestItemGrade, m[1] as GradeCode); } }
   const explicit11InTitle = EXPLICIT_GRADE11_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE10_RE.test(titleFold);
   const explicit10InTitle = EXPLICIT_GRADE10_RE.test(titleFold) && !EXPLICIT_GRADE12_RE.test(titleFold) && !EXPLICIT_GRADE11_RE.test(titleFold);
-  const isTitleComprehensive12 = isHscaExamContent(opts.title, "") || isVactExamContent(opts.title, "") || COMPREHENSIVE_GRADE12_RE.test(titleFold);
+  const isTitleComprehensive12 = isHscaExamContent(opts.title, "") || isVsatExamContent(opts.title, "") || isVactExamContent(opts.title, "") || COMPREHENSIVE_GRADE12_RE.test(titleFold);
   if (!isTitleComprehensive12 && explicit11InTitle) { return { grade: "11", maxGrade: maxGradeCode("11", highestItemGrade), isVact: false,
       isComprehensive: isComprehensiveTitle, term: term === "THPT" ? (termFromContent || "") : term, }; }
   if (!isTitleComprehensive12 && explicit10InTitle) { return { grade: "10", maxGrade: maxGradeCode("10", highestItemGrade), isVact: false,
       isComprehensive: isComprehensiveTitle, term: term === "THPT" ? (termFromContent || "") : term, }; }
-  if (isHsca || isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) { return { grade: "12", maxGrade: "12", isVact,
-      isComprehensive: isComprehensiveTitle || isHsca || isVact || COMPREHENSIVE_GRADE12_RE.test(header),
-      term: isHsca ? "HSCA" : isVact ? "VACT" : term || (COMPREHENSIVE_GRADE12_RE.test(header) ? "THPT" : ""), }; }
+  if (isHsca || isVsat || isVact || COMPREHENSIVE_GRADE12_RE.test(header) || EXPLICIT_GRADE12_RE.test(header)) { return { grade: "12", maxGrade: "12", isVact,
+      isComprehensive: isComprehensiveTitle || isHsca || isVsat || isVact || COMPREHENSIVE_GRADE12_RE.test(header),
+      term: isHsca ? "HSCA" : isVsat ? "VSAT" : isVact ? "VACT" : term || (COMPREHENSIVE_GRADE12_RE.test(header) ? "THPT" : ""), }; }
   if (highestItemGrade === "12") { return { grade: "12", maxGrade: "12", isVact: false, isComprehensive: isComprehensiveTitle, term, }; }
   const explicit11 = EXPLICIT_GRADE11_RE.test(header); const explicit10 = EXPLICIT_GRADE10_RE.test(header); let resolvedGrade: GradeCode | "" = "";
   if (explicit11 && !explicit10) { resolvedGrade = "11"; } else if (explicit10 && !explicit11) { resolvedGrade = highestItemGrade === "11" ? "11" : "10"; }
@@ -265,13 +267,20 @@ const TERM_LABELS: Record<"GK1" | "HK1" | "GK2" | "HK2", string> = { GK1: "Kiể
     (ovKind === "GK1" || ovKind === "HK1" || ovKind === "GK2" || ovKind === "HK2") && /^\d{4}-\d{2}-\d{2}$/.test(ovDate)) {
     const days = daysBetweenIso(todayIso, ovDate); if (days >= -2) { return { examKind: ovKind, examDate: ovDate, daysToExam: Math.max(0, days),
         label: TERM_LABELS[ovKind], schoolNote: "", }; } }
+  const parts = vnDateParts(now); const syStart = parts.month >= 6 ? parts.year : parts.year - 1; const syEnd = syStart + 1;
   const is12 = grade === "12"; const milestones: Array<{ kind: "GK1" | "HK1" | "GK2" | "HK2"; startIso: string; endIso: string; note: string; }> = [
-    { kind: "GK1", startIso: "2026-10-19", endIso: "2026-10-31", note: "" }, { kind: "HK1", startIso: "2026-12-28", endIso: "2027-01-09", note: "", }, {
-      kind: "GK2", startIso: is12 ? "2027-03-01" : "2027-03-08", endIso: is12 ? "2027-03-13" : "2027-03-20", note: "", }, { kind: "HK2",
-      startIso: is12 ? "2027-05-03" : "2027-05-10", endIso: is12 ? "2027-05-15" : "2027-05-22", note: is12 ? "Thi sớm để ôn TN THPT & V-ACT Đợt 2" : "", },];
-  for (const m of milestones) { if (todayIso <= m.endIso) { const days = Math.max(0, daysBetweenIso(todayIso, m.startIso)); return { examKind: m.kind,
-        examDate: m.startIso, daysToExam: days, label: TERM_LABELS[m.kind], schoolNote: m.note, }; } }
-  const nextYear = vnDateParts(now).year + (vnDateParts(now).month >= 8 ? 0 : 0); const fallbackIso = `${nextYear}-10-19`; return { examKind: "GK1",
+    { kind: "GK1", startIso: `${syStart}-10-19`, endIso: `${syStart}-10-31`, note: "" },
+    { kind: "HK1", startIso: `${syStart}-12-28`, endIso: `${syEnd}-01-09`, note: "" },
+    { kind: "GK2", startIso: is12 ? `${syEnd}-03-01` : `${syEnd}-03-08`, endIso: is12 ? `${syEnd}-03-13` : `${syEnd}-03-20`, note: "" },
+    { kind: "HK2", startIso: is12 ? `${syEnd}-05-03` : `${syEnd}-05-10`, endIso: is12 ? `${syEnd}-05-15` : `${syEnd}-05-22`, note: is12 ? "Thi sớm để ôn TN THPT & V-ACT Đợt 2" : "" },
+  ];
+  for (const m of milestones) {
+    const rawDays = daysBetweenIso(todayIso, m.startIso);
+    if (rawDays >= -2) {
+      return { examKind: m.kind, examDate: m.startIso, daysToExam: Math.max(0, rawDays), label: TERM_LABELS[m.kind], schoolNote: m.note };
+    }
+  }
+  const nextYear = parts.month >= 10 ? parts.year + 1 : parts.year; const fallbackIso = `${nextYear}-10-19`; return { examKind: "GK1",
     examDate: fallbackIso, daysToExam: Math.max(0, daysBetweenIso(todayIso, fallbackIso)), label: TERM_LABELS.GK1, schoolNote: "", }; }
 export interface PacedLessonScope { phase: "ahead" | "kttx" | "sprint"; currentAlgebraCode: string; currentGeometryCode: string; nextAlgebraCode: string;
   nextGeometryCode: string; learnedCodes: string[]; aheadCodes: string[]; examScopeCodes: string[]; focusCodes: string[]; isKttxWindow: boolean; }

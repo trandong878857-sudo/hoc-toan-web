@@ -28,7 +28,7 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [{ "slug": "10-1-phu-dinh-m
     "quizPromptTex": "Trong $\\triangle ABC$ có bán kính đường tròn ngoại tiếp $R$, khẳng định nào đúng?", "quizOptions": [
       "$a^2 = b^2 + c^2 - 2bc\\cos A$ và $\\dfrac{a}{\\sin A} = 2R$", "$a^2 = b^2 + c^2 + 2bc\\cos A$ và $\\dfrac{a}{\\sin A} = 2R$",
       "$a^2 = b^2 + c^2 - 2bc\\cos A$ và $\\dfrac{a}{\\sin A} = R$", "$a^2 = b^2 + c^2 - bc\\cos A$ và $\\dfrac{a}{\\cos A} = 2R$"], "correctIndex": 0 }, {
-    "slug": "10-6-dien-tich-tam-giac-heron-va-tam-giac-deu", "knowledgeCode": "10.6", "grade": "10", "tier": "fast_trick", "sourceBook": "BOTH",
+    "slug": "10-6-dien-tich-tam-giac-heron-va-tam-giac-deu", "knowledgeCode": "10.6", "grade": "10", "tier": "core", "sourceBook": "BOTH",
     "title": "5 công thức diện tích tam giác & Tam giác đều",
     "formulaTex": "$S = \\dfrac{1}{2}bc\\sin A = \\dfrac{abc}{4R} = pr = \\sqrt{p(p-a)(p-b)(p-c)}$; $\\quad \\triangle\\text{ đều cạnh } a:\\ S = \\dfrac{a^2\\sqrt{3}}{4},\\ h = \\dfrac{a\\sqrt{3}}{2}$",
     "tipTex": "Tam giác đều cạnh $a$ xuất hiện liên tục ở đáy hình chóp/lăng trụ lớp 11–12: nhớ thuộc lòng $S = \\frac{a^2\\sqrt{3}}{4}$.",
@@ -62,7 +62,7 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [{ "slug": "10-1-phu-dinh-m
     "slug": "10-17-viet-va-so-sanh-nghiem-bac-hai-voi-alpha", "knowledgeCode": "10.17", "grade": "10", "tier": "param_m", "sourceBook": "TTY",
     "title": "Định lý Vi-ét & So sánh nghiệm bậc hai với số α",
     "formulaTex": "$x_1 + x_2 = -\\dfrac{b}{a},\\ x_1x_2 = \\dfrac{c}{a}$; $\\quad x_1 < \\alpha < x_2 \\Leftrightarrow a\\cdot f(\\alpha) < 0$",
-    "tipTex": "Khi $x_1 < \u0007lpha < x_2$, chỉ cần duy nhất 1 điều kiện $a \\cdot f(\\alpha) < 0$ (không cần tính $\\Delta$ vì $a\\cdot f(\\alpha)<0$ đã kéo theo $\\Delta > 0$!).",
+    "tipTex": "Khi $x_1 < \\alpha < x_2$, chỉ cần duy nhất 1 điều kiện $a \\cdot f(\\alpha) < 0$ (không cần tính $\\Delta$ vì $a\\cdot f(\\alpha)<0$ đã kéo theo $\\Delta > 0$!).",
     "quizPromptTex": "Phương trình $f(x) = ax^2 + bx + c = 0\\ (a \\neq 0)$ có hai nghiệm $x_1, x_2$ thỏa $x_1 < \\alpha < x_2$ khi và chỉ khi:",
     "quizOptions": ["$a \\cdot f(\\alpha) < 0$", "$a \\cdot f(\\alpha) > 0$ và $\\Delta > 0$", "$f(\\alpha) < 0$ và $\\Delta > 0$",
       "$\\Delta > 0$ và $x_1 + x_2 > 2\\alpha$"], "correctIndex": 0 }, { "slug": "10-18-phuong-trinh-chua-can-thuc", "knowledgeCode": "10.18", "grade": "10",
@@ -164,7 +164,7 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [{ "slug": "10-1-phu-dinh-m
     "tipTex": "Mẹo sổ tay LĐ: ``Trên $\\to$ Mũ, Phải $\\to$ Log''. Muốn so sánh nhiều cơ số: kẻ đường $x=1$ cắt các đồ thị mũ (cao hơn $\\to$ cơ số lớn hơn) và kẻ $y=1$ cắt các đồ thị log (xa $Oy$ hơn $\\to$ cơ số lớn hơn).",
     "quizPromptTex": "Trên cùng hệ trục tọa độ, kẻ đường thẳng $x = 1$ cắt hai đồ thị $y = a^x$ và $y = b^x$ lần lượt tại tung độ $y_1 > y_2 > 1$. Khi đó:",
     "quizOptions": ["$a > b > 1$", "$b > a > 1$", "$0 < a < b < 1$", "$a > 1 > b > 0$"], "correctIndex": 0 }, {
-    "slug": "11-20-cong-thuc-lai-kep-va-vay-tra-gop", "knowledgeCode": "11.20", "grade": "11", "tier": "fast_trick", "sourceBook": "TTY",
+    "slug": "11-20-cong-thuc-lai-kep-va-vay-tra-gop", "knowledgeCode": "11.20", "grade": "11", "tier": "core", "sourceBook": "TTY",
     "title": "Công thức Lãi kép, Gửi tiết kiệm định kỳ & Vay trả góp",
     "formulaTex": "Lãi kép: $T = A(1+r)^n$; $\\quad$ Gửi đều $A$ đầu mỗi kỳ: $T = \\dfrac{A}{r}(1+r)\\left[(1+r)^n - 1\\right]$; $\\quad$ Trả góp đều $m = \\dfrac{A\\cdot r(1+r)^n}{(1+r)^n - 1}$",
     "tipTex": "Chú ý đơn vị kỳ hạn $n$ và lãi suất $r$ phải khớp nhau (gửi theo tháng thì lãi suất năm $R\\%$ phải chia $12$: $r = R\\% / 12$).",
@@ -494,38 +494,80 @@ export const FORMULA_SEED_CARDS: FormulaSeedCard[] = [{ "slug": "10-1-phu-dinh-m
     "quizPromptTex": "Một mẫu số liệu ghép nhóm gồm các nhóm liên tiếp có tần số dương từ nhóm đầu $[10; 20)$ đến nhóm cuối $[50; 60)$, biết $Q_1 = 22{,}5$ và $Q_3 = 46{,}5$. Khoảng biến thiên $R$ và khoảng tứ phân vị $\\Delta_Q$ lần lượt là:",
     "quizOptions": ["$R = 50$ và $\\Delta_Q = 24$", "$R = 40$ và $\\Delta_Q = 24$", "$R = 50$ và $\\Delta_Q = 34$", "$R = 60$ và $\\Delta_Q = 24$"],
     "correctIndex": 0 }]; export interface FormulaMasterySnapshot { pMastery: number; pInit?: number; halfLifeDays: number; lastPracticedAtMs: number | null; }
+export type FormulaPedagogicalGroupV603 = "sgk_core" | "sgk_concept" | "sgk_applied" | "advanced_trick";
+export function classifyFormulaPedagogicalGroup(card: Pick<FormulaSeedCard, "slug" | "tier" | "title">): FormulaPedagogicalGroupV603 {
+  if (card.tier === "fast_trick" || card.tier === "param_m") return "advanced_trick";
+  const hay = `${card.slug} ${card.title}`.toLowerCase();
+  if (/lãi\s*kép|vận\s*tốc|thực\s*tế|chuyển\s*động|tam\s*giác\s*đều|diện\s*tích|thể\s*tích/.test(hay)) return "sgk_applied";
+  if (/điều\s*kiện|phủ\s*định|bẫy|đảo\s*chiều|ngoại\s*lệ|xác\s*định/.test(hay)) return "sgk_concept";
+  return "sgk_core";
+}
 export function inferExamFormulaMode(opts: { examType?: string | null; title?: string | null; knowledgeCodes?: string[]; hasParamMQuestions?: boolean;
 }): { mode: ExamFormulaMode; allowedTiers: FormulaTier[] } { const raw = `${opts.examType ?? ""} ${opts.title ?? ""}`.toLowerCase();
-  const codes = opts.knowledgeCodes ?? []; const hasVactCode = codes.some((c) => c === "VACT" || c.startsWith("VACT.")); if (hasVactCode
-    || /v-?act|đgnl|dgnl|đánh giá năng lực|danh gia nang luc|hsa|tsa/.test(raw)) { return { mode: "vact_dgnl", allowedTiers: ["core", "fast_trick", "param_m"],
-    }; }
-  if (/tốt nghiệp|tot nghiep|thpt|minh họa|minh hoa|thi thử|thi thu|tổng ôn|tong on/.test(raw)) { return { mode: "thpt_graduation",
-      allowedTiers: opts.hasParamMQuestions ? ["core", "fast_trick", "param_m"]
-        : ["core", "fast_trick"], }; }
-  return { mode: "lesson_periodic", allowedTiers: opts.hasParamMQuestions ? ["core", "param_m"] : ["core"], }; }
+  const codes = opts.knowledgeCodes ?? []; const hasVactCode = codes.some((c) => c === "VACT" || c.startsWith("VACT."));
+  const isPeriodicSchoolExam = /\b(?:gk1|gk2|hk1|hk2|ck1|ck2|ghk1|ghk2|chki|chkii)\b|giữa\s*(?:học\s*)?kỳ|cuối\s*(?:học\s*)?kỳ|học\s*kỳ\s*(?:1|2|i|ii)\b|15\s*phút|45\s*phút|1\s*tiết|định\s*kỳ|thường\s*xuyên/.test(raw);
+  if (isPeriodicSchoolExam) {
+    return { mode: "lesson_periodic", allowedTiers: ["core"] };
+  }
+  if (hasVactCode || /v-?act|h-?sca|v-?sat|đgnl|dgnl|đánh giá năng lực|danh gia nang luc|hsa|tsa|digital\s*sat/.test(raw)) {
+    return { mode: "vact_dgnl", allowedTiers: ["core", "fast_trick", "param_m"] };
+  }
+  const rawWithoutSchoolThpt = raw.replace(/trường\s+thpt/g, "truong").replace(/thcs\s*[-–&,]?\s*thpt/g, "truong");
+  if (/tốt\s*nghiệp|tot\s*nghiep|tn\s*thpt|\bthpt\b|minh\s*họa|minh\s*hoa|thi\s*thử|thi\s*thu|tổng\s*ôn|tong\s*on/.test(rawWithoutSchoolThpt)) {
+    return {
+      mode: "thpt_graduation",
+      allowedTiers: opts.hasParamMQuestions ? ["core", "fast_trick", "param_m"] : ["core", "fast_trick"],
+    };
+  }
+  return { mode: "lesson_periodic", allowedTiers: ["core"] };
+}
 export function selectPreExamFormulaCards<T extends Pick<FormulaSeedCard, "slug" | "knowledgeCode" | "grade" | "tier">>(allCards: T[], opts: {
     examType?: string | null; title?: string | null; examGrade?: string | null; knowledgeCodes: string[]; hasParamMQuestions?: boolean;
-    masteryBySlug?: ReadonlyMap<string, FormulaMasterySnapshot>; nowMs?: number; limit?: number; },): { mode: ExamFormulaMode; cards: T[] } {
-  const nowMs = opts.nowMs ?? Date.now(); const limit = Math.max(3, Math.min(10, opts.limit ?? 6)); const { mode, allowedTiers } = inferExamFormulaMode(opts);
-  const tierSet = new Set<FormulaTier>(allowedTiers); const examCodeSet = new Set(opts.knowledgeCodes.filter(Boolean));
-  const gradeMatch = /(10|11|12)/.exec(opts.examGrade ?? "")?.[1] ?? null; const eligible = allCards.filter((card) => tierSet.has(card.tier));
+    masteryBySlug?: ReadonlyMap<string, FormulaMasterySnapshot>; allowedTiersOverride?: FormulaTier[]; nowMs?: number; limit?: number; },): { mode: ExamFormulaMode; cards: T[] } {
+  const nowMs = opts.nowMs ?? Date.now(); const limit = Math.max(1, Math.min(10, opts.limit ?? 3)); const { mode, allowedTiers } = inferExamFormulaMode(opts);
+  const effectiveTiers = opts.allowedTiersOverride && opts.allowedTiersOverride.length > 0
+    ? allowedTiers.filter((t) => opts.allowedTiersOverride!.includes(t))
+    : allowedTiers;
+  const tierSet = new Set<FormulaTier>(effectiveTiers.length > 0 ? effectiveTiers : ["core"]);
+  const examCodeSet = new Set(opts.knowledgeCodes.filter(Boolean));
+  const rawMeta = `${opts.examGrade ?? ""} ${opts.examType ?? ""} ${opts.title ?? ""}`;
+  const gradeMatch = /(?:lớp|khối|toán)?\s*(10|11|12)\b/i.exec(opts.examGrade || rawMeta)?.[1] ?? null;
+  const isTerm2 = /\b(?:hk2|ck2|gk2|ghk2|chkii)\b|(?:giữa|cuối|học)\s*(?:học\s*)?kỳ\s*(?:2|ii)\b/i.test(rawMeta);
+  const isTerm1 = !isTerm2 && /\b(?:hk1|ck1|gk1|ghk1|chki)\b|(?:giữa|cuối|học)\s*(?:học\s*)?kỳ\s*(?:1|i)\b/i.test(rawMeta);
+  const isTermMatch = (code: string): boolean => {
+    const m = /^(10|11|12)\.(\d+)$/.exec(code);
+    if (!m) return false;
+    const g = m[1], n = Number(m[2]);
+    if (gradeMatch && g !== gradeMatch) return false;
+    if (isTerm2) return (g === "12" && n >= 11) || (g === "11" && n >= 18) || (g === "10" && n >= 15);
+    if (isTerm1) return (g === "12" && n <= 10) || (g === "11" && n <= 17) || (g === "10" && n <= 14);
+    return true;
+  };
+  const eligible = allCards.filter((card) => tierSet.has(card.tier) && (mode !== "lesson_periodic" || !gradeMatch || card.grade === gradeMatch));
+  const sourcePool = eligible.length >= limit ? eligible : allCards.filter((card) => tierSet.has(card.tier));
   const chapterOf = (code: string): string => { const m = /^(10|11|12)\.(\d+)$/.exec(code); if (!m) return code.split(".")[0] ?? code;
     const g = m[1], n = Number(m[2]);
     if (g === "10") return n<=2?"10.C1":n<=4?"10.C2":n<=6?"10.C3":n<=11?"10.C4":n<=14?"10.C5":n<=18?"10.C6":n<=22?"10.C7":n<=25?"10.C8":"10.C9";
     if (g === "11") return n<=4?"11.C1":n<=7?"11.C2":n<=9?"11.C3":n<=14?"11.C4":n<=17?"11.C5":n<=21?"11.C6":n<=27?"11.C7":n<=30?"11.C8":"11.C9";
     return n<=5?"12.C1":n<=8?"12.C2":n<=10?"12.C3":n<=13?"12.C4":n<=17?"12.C5":"12.C6"; }; const examChapterSet = new Set([...examCodeSet].map(chapterOf));
-  let pool = eligible.filter((card) => examCodeSet.has(card.knowledgeCode) || examChapterSet.has(chapterOf(card.knowledgeCode)),); if (pool.length < limit) {
-    const fallback = eligible.filter((card) => { if (pool.includes(card)) return false; if (mode === "vact_dgnl") return true; if (mode === "thpt_graduation") {
+  let pool = sourcePool.filter((card) => examCodeSet.has(card.knowledgeCode) || examChapterSet.has(chapterOf(card.knowledgeCode)),);
+  if (pool.length < limit && mode === "lesson_periodic" && (isTerm1 || isTerm2)) {
+    const termCards = sourcePool.filter((card) => !pool.includes(card) && isTermMatch(card.knowledgeCode));
+    pool = [...pool, ...termCards];
+  }
+  if (pool.length < limit) {
+    const fallback = sourcePool.filter((card) => { if (pool.includes(card)) return false; if (mode === "vact_dgnl") return true; if (mode === "thpt_graduation") {
         return card.grade === "12" || ["11.2", "11.6", "11.7", "11.19", "11.20", "11.21", "11.26", "11.27", "11.32"].includes(card.knowledgeCode); }
       return gradeMatch ? card.grade === gradeMatch : true; }); pool = [...pool, ...fallback]; }
   const scoreCard = (card: T): { directHit: number; pEff: number; tierBoost: number } => {
-    const directHit = examCodeSet.has(card.knowledgeCode) ? 0 : examChapterSet.has(chapterOf(card.knowledgeCode)) ? 1 : 2;
+    const directHit = examCodeSet.has(card.knowledgeCode) ? 0 : examChapterSet.has(chapterOf(card.knowledgeCode)) ? 1 : isTermMatch(card.knowledgeCode) ? 1.5 : 2;
     const snap = opts.masteryBySlug?.get(card.slug); const pEff = snap ? effectiveMastery(snap.pMastery, { pBase: snap.pInit ?? 0.15,
           daysSincePractice: snap.lastPracticedAtMs ? daysBetween(snap.lastPracticedAtMs, nowMs) : 30,
           halfLifeDays: snap.halfLifeDays || DEFAULT_HALF_LIFE_DAYS, })
-      : 0.15; const tierBoost = mode === "vact_dgnl" && card.tier === "param_m" ? -0.05
-        : mode === "thpt_graduation" && card.tier === "fast_trick" ? -0.03
-          : 0; return { directHit, pEff: pEff + tierBoost, tierBoost }; }; const ranked = [...pool].sort((a, b) => { const sa = scoreCard(a);
+      : 0.15;
+    const tierBoost = card.tier === "core" ? -0.02 : card.tier === "fast_trick" ? 0.02 : 0.04;
+    return { directHit, pEff: pEff + tierBoost, tierBoost }; };
+  const ranked = [...pool].sort((a, b) => { const sa = scoreCard(a);
     const sb = scoreCard(b); if (sa.directHit !== sb.directHit) return sa.directHit - sb.directHit; return sa.pEff - sb.pEff; }); const picked: T[] = [];
   const countByCode = new Map<string, number>(); for (const card of ranked) { if (picked.length >= limit) break;
     const used = countByCode.get(card.knowledgeCode) ?? 0; if (used >= 2) continue; picked.push(card); countByCode.set(card.knowledgeCode, used + 1); }

@@ -211,7 +211,7 @@ function isStudentStatusActive(db: SqliteDbLike, studentId: number): { active: b
   const row = db .prepare(`SELECT ${statusExpr} AS st, ${epochExpr} AS ep FROM students WHERE id = ? LIMIT 1`) .get(studentId);
   if (!row) return { active: false, sessionEpoch: 1 }; const st = String(row.st ?? "active").trim().toLowerCase(); return {
     active: st === "" || st === "active", sessionEpoch: Number(row.ep ?? 1), }; }
-function resolveLearnerAuth(db: SqliteDbLike, input: { accessCode?: string; sessionToken?: string; ownerPreview?: boolean; resolvedStudentId?: number | null;
+function resolveLearnerAuth(db: SqliteDbLike, input: { accessCode?: string; sessionToken?: string; guestKey?: string; ownerPreview?: boolean; resolvedStudentId?: number | null;
     tripwireAccessGranted?: boolean; }): LearnerAuthInfo { const isPreview = Boolean(input.ownerPreview);
   const tripwireGranted = Boolean(input.tripwireAccessGranted); if (input.resolvedStudentId && Number(input.resolvedStudentId) > 0) {
     const sid = Number(input.resolvedStudentId); const st = isStudentStatusActive(db, sid); if (st.active) { return { studentKey: `student:${sid}`,
@@ -239,6 +239,10 @@ function resolveLearnerAuth(db: SqliteDbLike, input: { accessCode?: string; sess
         : null; if (codeCol) { row = db .prepare(`SELECT id FROM students WHERE ${codeCol} = ? LIMIT 1`) .get(accessCode); } }
     if (row && row.id) { const sid = Number(row.id); if (isStudentStatusActive(db, sid).active) { return { studentKey: `student:${sid}`, studentId: sid,
           authenticated: true, isTeacherPreview: isPreview, tripwireAccessGranted: tripwireGranted, }; } } }
+  const cleanGuestKey = String(input.guestKey ?? "").trim();
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(cleanGuestKey) && cleanGuestKey !== "preview") {
+    return { studentKey: `guest:${cleanGuestKey}`, studentId: null, authenticated: false, isTeacherPreview: isPreview, tripwireAccessGranted: false };
+  }
   return { studentKey: "guest:preview", studentId: null, authenticated: false, isTeacherPreview: isPreview, tripwireAccessGranted: false, }; }
 function resolveCourseEnrollmentTier(db: SqliteDbLike, courseId: number, auth: LearnerAuthInfo): { courseRow: any | null; enrolled: boolean;
   enrolledTier: "basic" | "advanced"; locked: boolean; productKind: string; } { if (!courseId || !tableExists(db, "courses")) { if (auth.isTeacherPreview) {
@@ -535,7 +539,32 @@ function enrichQuestionForClient(db: SqliteDbLike, qRow: any, idx: number, study
     explanationTex: revealSolution ? scrubBannedMathTokens(qRow.explanation_tex ?? "") : null,
     correctAnswerDisplay: revealSolution ? correctAnswerDisplay : null, }; }
 function loadOrInitStepProgressRow(db: SqliteDbLike, key: { studentKey: string; courseId: number; lessonId: number; bankLessonId: number; tier: LessonTier; }
-): any { const existing = db .prepare(`SELECT * FROM student_lesson_step_progress
+): any {
+  if (key.studentKey === "guest:preview") {
+    return {
+      id: -1,
+      student_key: "guest:preview",
+      course_id: key.courseId,
+      lesson_id: key.lessonId,
+      bank_lesson_id: key.bankLessonId,
+      tier: key.tier,
+      last_video_sec: 0,
+      max_video_pct: 0,
+      video_completed: 0,
+      pdf_opened: 0,
+      quick_check_score: 0,
+      quick_check_total: 0,
+      quick_check_passed: 0,
+      quick_check_answers_json: "{}",
+      exercise_attempts_json: "{}",
+      exercises_total_count: 0,
+      exercises_solved_count: 0,
+      twin_solved_count: 0,
+      mastery_pct: 0,
+      lesson_completed: 0,
+    };
+  }
+  const existing = db .prepare(`SELECT * FROM student_lesson_step_progress
        WHERE student_key = ? AND course_id = ? AND lesson_id = ? AND tier = ?
        LIMIT 1`) .get(key.studentKey, key.courseId, key.lessonId, key.tier); if (existing) return existing; const now = Date.now(); db.prepare(
     `INSERT INTO student_lesson_step_progress (

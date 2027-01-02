@@ -36,7 +36,8 @@ export function calculateDigitalSatMathScaledScore(module1Correct: number, modul
 ): number { const m1Ratio = Math.max(0, Math.min(1, module1Correct / Math.max(1, module1Total)));
   const m2Ratio = Math.max(0, Math.min(1, module2Correct / Math.max(1, module2Total))); if (route === 'HARD') {
     const weightedRaw = m1Ratio * 20.5 + m2Ratio * 23.5; if (module1Correct >= module1Total && module2Correct >= module2Total) return 800;
-    if (weightedRaw >= 42.8) return 790; if (weightedRaw >= 41.5) return 780; const rawScaled = 220 + (weightedRaw / 44) * 580;
+    if (module1Correct <= 0 && module2Correct <= 0) return 200;
+    if (weightedRaw >= 42.8) return 790; if (weightedRaw >= 41.5) return 780; const rawScaled = 200 + (weightedRaw / 44) * 600;
     const rounded = Math.round(rawScaled / 10) * 10; return Math.max(200, Math.min(800, rounded)); }
   const weightedEasy = m1Ratio * 24 + m2Ratio * 20; const rawEasyScaled = 200 + (weightedEasy / 44) * 430;
   const roundedEasy = Math.round(rawEasyScaled / 10) * 10; return Math.max(200, Math.min(630, roundedEasy)); }
@@ -225,8 +226,18 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
       const key = `${row.section.replace(/^PHẦN\s+/i, '').trim()}:${idx + 1}`; const extra = extrasMap[key] || extrasMap[String(row.id)] || {};
       const domain = inferSatDomainFromLessonCode(row.lesson_code, extra.satDomain); domainCounts[domain].total += 1;
       const item = draftMap[String(row.id)] ?? { answer: '' }; const studentAns = (item.answer ?? '').trim(); const qType =
-        row.question_type === 'short_answer' ? 'short_answer' : 'multiple_choice'; let ok = false; if (qType === 'multiple_choice') { ok =
-          studentAns.toUpperCase() !== '' && studentAns.toUpperCase() === (row.answer ?? '').trim().toUpperCase(); } else { ok = evaluateSatSprAnswer(
+        row.question_type === 'short_answer' ? 'short_answer' : 'multiple_choice'; let ok = false; if (qType === 'multiple_choice') {
+        const normChoice = (rawVal: string): string => {
+          const t = (rawVal ?? '').trim();
+          if (!t) return '';
+          if (/^[0-3]$/.test(t)) return String.fromCharCode(65 + Number(t));
+          const m = /^\(?([A-Da-d])(?:[\.|\)|:|\s]|$)/.exec(t);
+          return m ? m[1]!.toUpperCase() : t.toUpperCase();
+        };
+        const sNorm = normChoice(studentAns);
+        const aNorm = normChoice(row.answer ?? '');
+        ok = sNorm !== '' && sNorm === aNorm;
+      } else { ok = evaluateSatSprAnswer(
           studentAns, row.answer ?? '', extra.sprAcceptedForms ?? []); }
       if (ok) { correctCount += 1; domainCounts[domain].correct += 1; } }); return { correctCount, domainCounts }; }
   public submitModule1AndRoute(userId: number, attemptId: number, finalDraftMap: Record<string, SatDraftStateItem>): any { const attempt = this.db
@@ -300,8 +311,8 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
         const base = baseViews[idx]!; const key = `${row.section.replace(/^PHẦN\s+/i, '').trim()}:${idx + 1}`;
         const extra = cfg.extrasMap[key] || cfg.extrasMap[String(row.id)] || {}; const dItem = draft[String(row.id)] ?? { answer: '' };
         const studentAnswer = (dItem.answer ?? '').trim(); const sprForms: string[] = Array.isArray(extra.sprAcceptedForms) ? extra.sprAcceptedForms
-          : []; const isCorrect = base.questionType === 'multiple_choice' ? studentAnswer.toUpperCase() !== '' &&
-              studentAnswer.toUpperCase() === (row.answer ?? '').trim().toUpperCase()
+          : []; const normRevChoice = (v: string) => { const t = (v ?? '').trim(); if (!t) return ''; if (/^[0-3]$/.test(t)) return String.fromCharCode(65 + Number(t)); const m = /^\(?([A-Da-d])(?:[\.|\)|:|\s]|$)/.exec(t); return m ? m[1]!.toUpperCase() : t.toUpperCase(); };
+        const isCorrect = base.questionType === 'multiple_choice' ? normRevChoice(studentAnswer) !== '' && normRevChoice(studentAnswer) === normRevChoice(row.answer ?? '')
             : evaluateSatSprAnswer(studentAnswer, row.answer ?? '', sprForms); const video = this.resolveSolutionVideo(row.bank_question_id); return { ...base,
           studentAnswer, correctAnswer: row.answer ?? '', sprAcceptedForms: sprForms, isCorrect, markedForReview: Boolean(dItem.markedForReview),
           solutionTex: row.solution_tex ?? '', trapNotes: extra.trapNotes ?? '', formulaSummaryTex: extra.formulaSummaryTex ?? '',
