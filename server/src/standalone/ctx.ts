@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto"; import { join } from "node:path"; import { Database } from "bun:sqlite";
+import { existsSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto"; import { join } from "node:path"; import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite"; import * as schema from "../schema"; import { PrivilegedHandlers } from "../privileged";
 import { createBlobClient, loadMediaSecret } from "./blobs"; import { ensureLibraryOwnerApprovedMigration } from "../libraryVisibilityMigration";
 import { ensureCasioSkillsMigration } from "../casioSkillsService"; import { ensureContractV99Schema } from "../policy/kernelGates";
@@ -9,7 +10,36 @@ let runtime: StandaloneRuntime | null = null; export function initRuntime(standa
   const appDbPath = process.env.APP_DB_PATH?.trim() || join(standaloneDir, "app.db");
   const blobsDir = process.env.BLOBS_DIR?.trim() || join(standaloneDir, "blobs"); const sqlite = new Database(appDbPath);
   sqlite.exec("PRAGMA journal_mode=WAL"); sqlite.exec("PRAGMA busy_timeout=5000"); sqlite.exec("PRAGMA foreign_keys=ON");
-  sqlite.exec("PRAGMA secure_delete=ON"); wrapSqliteTurboV60(sqlite); try { ensureContractV99Schema(sqlite as any); } catch {   }
+  sqlite.exec("PRAGMA secure_delete=ON");
+  try {
+    const hasStudents = Boolean(sqlite.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='students' LIMIT 1").get());
+    const journalPath = join(standaloneDir, "drizzle", "meta", "_journal.json");
+    if (!hasStudents && existsSync(journalPath)) {
+      sqlite.exec("PRAGMA foreign_keys=OFF");
+      sqlite.exec("CREATE TABLE IF NOT EXISTS `__drizzle_migrations` (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric)");
+      const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries?: Array<{ tag: string; when: number }> };
+      const alterRe = /^ALTER\s+TABLE\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\s+ADD\s+COLUMN\s+[`"']?([A-Za-z_][A-Za-z0-9_]*)[`"']?\b/i;
+      for (const ent of journal.entries ?? []) {
+        const sqlFile = join(standaloneDir, "drizzle", `${ent.tag}.sql`);
+        if (!existsSync(sqlFile)) continue;
+        const rawSql = readFileSync(sqlFile, "utf8");
+        const h = createHash("sha256").update(rawSql).digest("hex");
+        if (sqlite.query("SELECT 1 FROM `__drizzle_migrations` WHERE hash = ? LIMIT 1").get(h)) continue;
+        const stmts = rawSql.split("--> statement-breakpoint").flatMap((ch) => ch.split("\n").filter((ln) => !ln.trim().startsWith("--")).join("\n").split(";")).map((x) => x.trim()).filter(Boolean);
+        for (const st of stmts) {
+          const m = alterRe.exec(st);
+          if (m) {
+            const cols = sqlite.query(`PRAGMA table_info(\`${m[1]}\`)`).all() as Array<{ name: string }>;
+            if (cols.some((c) => c.name === m[2])) continue;
+          }
+          try { sqlite.exec(st); } catch (e) { if (!(m && e instanceof Error && /duplicate column/i.test(e.message))) { /* keep going on optional legacy table */ } }
+        }
+        try { sqlite.prepare("INSERT INTO `__drizzle_migrations` (hash, created_at) VALUES (?, ?)").run(h, ent.when); } catch {}
+      }
+      sqlite.exec("PRAGMA foreign_keys=ON");
+    }
+  } catch {}
+  wrapSqliteTurboV60(sqlite); try { ensureContractV99Schema(sqlite as any); } catch {   }
   try { sqlite.exec("ALTER TABLE bank_questions ADD COLUMN audit_count INTEGER NOT NULL DEFAULT 2"); } catch { }
   try { sqlite.exec("ALTER TABLE library_exams ADD COLUMN showcase_pinned INTEGER NOT NULL DEFAULT 0"); } catch { }
   try { sqlite.exec("ALTER TABLE teachers ADD COLUMN province TEXT NOT NULL DEFAULT ''"); } catch { }

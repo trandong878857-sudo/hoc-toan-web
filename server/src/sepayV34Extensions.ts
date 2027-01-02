@@ -61,13 +61,13 @@ export const DEFAULT_EMAIL_CONFIG_V36: EmailConfigRowV36 = { enabled: true, prov
   receiptSubjectTpl: "Biên lai mở khóa: {{ten_goi}} (#{{ma_don}}) — Học Gì Học Đi",
   receiptIntroTpl: "Hệ thống Học Gì Học Đi xác nhận đã nhận thanh toán và kích hoạt tự động gói học vào tài khoản của em:",
   receiptFooterTpl: "Mọi thắc mắc cần hỗ trợ, em chỉ cần trả lời trực tiếp email này.", updatedAt: 0, };
-const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/may-tinh-do-thi", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
-const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/bao-cao-phu-huynh/", "/cau-hoi/", "/chinh-sach/", "/digital-sat/", "/e/", "/embed/", "/ghep-doi/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thach-dau/", "/thanh-toan/", "/thi/"];
+const ALLOWED_SPA_EXACT_ROUTES = new Set<string>(["/", "/ban-khoa-hoc", "/bang-gia", "/bao-mat", "/cai-dat-ai", "/chinh-sach", "/chinh-sach/bao-mat-du-lieu", "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach/dieu-khoan", "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/giai-quyet-khieu-nai", "/chinh-sach/giao-nhan-kich-hoat", "/chinh-sach/hoan-tien-huy-goi", "/chinh-sach/thanh-toan", "/chinh-sach/thong-tin-chu-so-huu", "/danh-muc-bai-hoc", "/de", "/de-thi", "/diem-so", "/digital-sat", "/giao-vien", "/gop-y", "/hoc", "/hoc/video", "/khoa-hoc", "/lien-he", "/lop-hoc", "/lop-hoc/hoc-sinh", "/luyen-bam-may", "/ma-kich-hoat", "/ma-tran", "/may-tinh-do-thi", "/ngan-hang", "/nhap-de", "/thanh-toan", "/thu-vien", "/tron-de", "/video"]);
+const ALLOWED_SPA_PREFIX_ROUTES: string[] = ["/bao-cao-phu-huynh/", "/cau-hoi/", "/digital-sat/", "/e/", "/embed/", "/ghep-doi/", "/hoc/", "/luyen-bam-may/", "/s/", "/shorts/", "/thach-dau/", "/thanh-toan/", "/thi/"];
 const SEO_301_ALIASES: Record<string, string> = { "/index.html": "/", "/index.htm": "/", "/home": "/", "/trang-chu": "/", "/showroom": "/",
   "/banggia": "/bang-gia", "/bang-gia-khoa-hoc": "/bang-gia", "/pricing": "/bang-gia", "/goi-hoc": "/bang-gia", "/mua-goi": "/bang-gia",
   "/casio": "/luyen-bam-may", "/bam-may": "/luyen-bam-may", "/may-tinh": "/luyen-bam-may", "/may-tinh-casio": "/luyen-bam-may",
   "/may-tinh-sat": "/may-tinh-do-thi", "/do-thi": "/may-tinh-do-thi", "/graphing-calculator": "/may-tinh-do-thi",
-  "/chinh-sach": "/chinh-sach/dieu-khoan-giao-dich", "/dieu-khoan": "/chinh-sach/dieu-khoan-giao-dich", "/bao-mat": "/chinh-sach/bao-ve-du-lieu-ca-nhan",
+  "/chinh-sach": "/chinh-sach/dieu-khoan-giao-dich", "/dieu-khoan": "/chinh-sach/dieu-khoan-giao-dich", "/chinh-sach/dieu-khoan": "/chinh-sach/dieu-khoan-giao-dich", "/bao-mat": "/chinh-sach/bao-ve-du-lieu-ca-nhan",
   "/quyen-rieng-tu": "/chinh-sach/bao-ve-du-lieu-ca-nhan", "/chinh-sach-thanh-toan": "/chinh-sach/thanh-toan", "/hoan-tien": "/chinh-sach/hoan-tien-huy-goi", };
 const SEO_PAGE_META: Record<string, { title: string; description: string }> = { "/": {
     title: "Học Gì Học Đi — Luyện Đề Tốt Nghiệp THPT, 20 Đề V-ACT, H-SCA, Digital SAT & Toán 10–11–12", description:
@@ -85,14 +85,18 @@ const SEO_PAGE_META: Record<string, { title: string; description: string }> = { 
     title: "Phương Thức Thanh Toán & Kích Hoạt Tự Động VietQR — Học Gì Học Đi",
     description: "Hướng dẫn thanh toán chuyển khoản VietQR tự động và thông tin tài khoản chính thức của Hộ kinh doanh Học Gì Học Đi.", },
   "/chinh-sach/hoan-tien-huy-goi": { title: "Chính Sách Đổi Gói, Nâng Cấp & Hoàn Tiền — Học Gì Học Đi",
-    description: "Quy định khấu trừ ví trải nghiệm, nâng cấp gói học và chính sách hoàn tiền minh bạch tại Học Gì Học Đi.", }, };
+    description: "Quy định khấu trừ ví trải nghiệm, nâng cấp gói học và chính sách hoàn tiền minh bạch tại Học Gì Học Đi.", },
+  "/lien-he": { title: "Liên Hệ & Hỗ Trợ Học Viên — Học Gì Học Đi",
+    description: "Kênh liên hệ chính thức, hỗ trợ kích hoạt khóa học và giải đáp thắc mắc của Hộ kinh doanh Học Gì Học Đi.", }, };
 const scannerHitsByIp = new Map<string, { hits: number[]; blockedUntil: number }>(); const SCANNER_WINDOW_MS = 5 * 60 * 1000;
 const SCANNER_BLOCK_MS = 15 * 60 * 1000; const SCANNER_MAX_HITS = 8; const INTRUSION_PATH_REGEX = new RegExp([
     "(?:^|/)(?:\\.env|\\.git|\\.svn|\\.hg|\\.aws|\\.ssh|\\.docker|\\.htaccess|\\.htpasswd|\\.DS_Store|\\.vscode|\\.idea)(?:$|/|\\.)",
     "\\.(?:php\\d?|phtml|asp|aspx|jsp|jspx|cgi|pl|sh|bash|py|rb|sql|sqlite\\d?|db|db-wal|db-shm|bak|old|orig|swp|log|ini|conf|yaml|yml|toml|pem|key|crt)(?:$|[.?])",
     "^/(?:wp-admin|wp-login|wp-content|wp-includes|xmlrpc|phpmyadmin|pma|myadmin|adminer|mysql|cgi-bin|actuator|boaform|HNAP1|GponForm|Autodiscover|ecp|owa|telescope|debug|_ignition|vendor/phpunit|docker-compose|Dockerfile|package\\.json|tsconfig\\.json|bun\\.lock)(?:$|/|\\.)",
   ].join("|"), "i",); export const BASE_SECURITY_HEADERS: Record<string, string> = { "x-content-type-options": "nosniff", "x-frame-options": "SAMEORIGIN",
-  "referrer-policy": "strict-origin-when-cross-origin", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), fullscreen=(self)", };
+  "referrer-policy": "strict-origin-when-cross-origin", "permissions-policy": "camera=(self), microphone=(self), geolocation=(), payment=(), fullscreen=(self)",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "content-security-policy": "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'self' 'unsafe-inline' https:; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; font-src 'self' https: data:; connect-src 'self' https: wss:; frame-src 'self' https:; frame-ancestors 'self'", };
 function recordScannerStrike(ip: string): boolean { const now = Date.now(); const entry = scannerHitsByIp.get(ip) ?? { hits: [], blockedUntil: 0 };
   if (entry.blockedUntil > now) return true; entry.hits = entry.hits.filter((t) => now - t < SCANNER_WINDOW_MS); entry.hits.push(now);
   if (entry.hits.length >= SCANNER_MAX_HITS) { entry.blockedUntil = now + SCANNER_BLOCK_MS; scannerHitsByIp.set(ip, entry); return true; }
@@ -119,7 +123,8 @@ export function interceptSecurityAndSeoPreRoutingV34(req: Request, url: URL, ip:
         req.method === "HEAD" ? null : JSON.stringify({ error: "Method Not Allowed" }), { status: 405, headers: { ...BASE_SECURITY_HEADERS, allow: "POST",
             "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow", }, },); }
     const noTrailing = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : "/"; const lowerClean = noTrailing.toLowerCase();
-    const aliasTarget = SEO_301_ALIASES[lowerClean]; if (aliasTarget && aliasTarget !== rawPath) { return new Response(null, { status: 301, headers: {
+    const hasStaffCookie = /(?:^|;\s*)(?:ht_owner_session|owner_session|ht_teacher_session)=/.test(req.headers.get("cookie") ?? "");
+    const aliasTarget = (lowerClean === "/khoa-hoc" && !hasStaffCookie) ? "/bang-gia" : SEO_301_ALIASES[lowerClean]; if (aliasTarget && aliasTarget !== rawPath) { return new Response(null, { status: 301, headers: {
           ...BASE_SECURITY_HEADERS, location: `${aliasTarget}${url.search}`, "cache-control": "public, max-age=3600", }, }); }
     if (noTrailing !== rawPath && !rawPath.startsWith("/casio-proxy/") && !rawPath.startsWith("/media/") && !rawPath.startsWith("/assets/")) {
       return new Response(null, { status: 301, headers: { ...BASE_SECURITY_HEADERS, location: `${noTrailing}${url.search}`,
@@ -132,7 +137,15 @@ export function isLegitimateSpaRouteV34(pathname: string): boolean { if (pathnam
   return false; }
 function escapeHtmlAttr(s: string): string { return s .replace(/&/g, "&amp;") .replace(/"/g, "&quot;") .replace(/</g, "&lt;") .replace(/>/g, "&gt;"); }
 export function injectSeoCanonicalAndMetaIntoIndexHtml(baseHtml: string, req: Request, url: URL,): string { const origin = resolveSafeCanonicalOriginV104(req);
-  const canonicalUrl = `${origin.replace(/\/+$/, "")}${url.pathname === "/" ? "/" : url.pathname}`;
+  let canonicalQuery = "";
+  if (url.pathname === "/") {
+    const cid = url.searchParams.get("course");
+    const lib = url.searchParams.get("library");
+    const eid = url.searchParams.get("exam");
+    if (cid && /^\d+$/.test(cid)) canonicalQuery = `?course=${cid}`;
+    else if (lib === "1" && eid && /^\d+$/.test(eid)) canonicalQuery = `?library=1&exam=${eid}`;
+  }
+  const canonicalUrl = `${origin.replace(/\/+$/, "")}${url.pathname === "/" ? "/" : url.pathname}${canonicalQuery}`;
   const isPrivateCheckout = url.pathname.startsWith("/thanh-toan"); const pageMeta = isPrivateCheckout ? { title: "Thanh Toán Đơn Hàng — Học Gì Học Đi",
         description: "Trang thanh toán chuyển khoản VietQR mở khóa tự động của nền tảng Học Gì Học Đi.", }
     : SEO_PAGE_META[url.pathname]; let html = baseHtml; const canonicalTag = `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`;
@@ -171,7 +184,7 @@ export function buildBranded404ResponseV34(req: Request, pathname: string): Resp
 </head>
 <body>
   <main class="card">
-    <div class="logo">Σ</div>
+    <div class="logo">∑</div>
     <h1>Không tìm thấy đường dẫn này (404)</h1>
     <p>Đường dẫn <code>${safePath}</code> không tồn tại trên hệ thống <b>Học Gì Học Đi</b>. Hãy chọn một trong các lối tắt chính thức bên dưới:</p>
     <div class="links">
@@ -938,29 +951,29 @@ export function getPublicCheckoutOrderDetailsV36(db: unknown, rawOrderCode: stri
         ...buildQrUrls(amt, orderCode), sepayPgForm: buildSepayPgCheckoutFormForOrder(db, { orderCode, amountVnd: amt,
           description: `Thanh toan don ${orderCode}`, originUrl, }), checkoutUi, }; } }
   return null; }
-function findMatchingOrderCodeInTextV36(db: unknown, rawText: string,): { orderCode: string; kind: "showroom" | "shuffle" | "student_plus"; expectedAmountVnd?: number } | null {
+function findMatchingOrderCodeInTextV36(db: unknown, rawText: string,): { orderCode: string; kind: "showroom" | "shuffle" | "student_plus"; expectedAmountVnd: number } | null {
   const upper = String(rawText ?? "").toUpperCase(); const compact = upper.replace(/[^A-Z0-9]/g, ""); if (!compact) return null;
   const directMatches = [...upper.matchAll(/\b(HT[A-Z0-9]{6,16})\b/g)].map((m) => m[1]!); for (const cand of directMatches) { if (tableExists(db, "orders")) {
-      const hit = dbAll<{ order_code: string }>(db, sql`SELECT order_code FROM orders WHERE order_code = ${cand} LIMIT 1`,)[0];
-      if (hit?.order_code) return { orderCode: hit.order_code, kind: "showroom" }; }
-    if (tableExists(db, "shuffle_credit_orders")) { const hit2 = dbAll<{ order_code: string }>(db,
-        sql`SELECT order_code FROM shuffle_credit_orders WHERE order_code = ${cand} LIMIT 1`,)[0];
-      if (hit2?.order_code) return { orderCode: hit2.order_code, kind: "shuffle" }; }
-    if (tableExists(db, "student_plus_orders")) { const hit3 = dbAll<{ order_code: string }>(db,
-        sql`SELECT order_code FROM student_plus_orders WHERE order_code = ${cand} LIMIT 1`,)[0];
-      if (hit3?.order_code) return { orderCode: hit3.order_code, kind: "student_plus" }; } }
-  if (tableExists(db, "orders")) { const recentOrders = dbAll<{ order_code: string }>(db,
-      sql`SELECT order_code FROM orders WHERE order_code IS NOT NULL AND order_code != '' ORDER BY id DESC LIMIT 120`,); for (const r of recentOrders) {
+      const hit = dbAll<{ order_code: string; amount_vnd: number }>(db, sql`SELECT order_code, amount_vnd FROM orders WHERE order_code = ${cand} LIMIT 1`,)[0];
+      if (hit?.order_code) return { orderCode: hit.order_code, kind: "showroom", expectedAmountVnd: Math.max(0, Number(hit.amount_vnd ?? 0)) }; }
+    if (tableExists(db, "shuffle_credit_orders")) { const hit2 = dbAll<{ order_code: string; amount_vnd: number }>(db,
+        sql`SELECT order_code, amount_vnd FROM shuffle_credit_orders WHERE order_code = ${cand} LIMIT 1`,)[0];
+      if (hit2?.order_code) return { orderCode: hit2.order_code, kind: "shuffle", expectedAmountVnd: Math.max(0, Number(hit2.amount_vnd ?? 0)) }; }
+    if (tableExists(db, "student_plus_orders")) { const hit3 = dbAll<{ order_code: string; amount_vnd: number }>(db,
+        sql`SELECT order_code, amount_vnd FROM student_plus_orders WHERE order_code = ${cand} LIMIT 1`,)[0];
+      if (hit3?.order_code) return { orderCode: hit3.order_code, kind: "student_plus", expectedAmountVnd: Math.max(0, Number(hit3.amount_vnd ?? 0)) }; } }
+  if (tableExists(db, "orders")) { const recentOrders = dbAll<{ order_code: string; amount_vnd: number }>(db,
+      sql`SELECT order_code, amount_vnd FROM orders WHERE order_code IS NOT NULL AND order_code != '' ORDER BY id DESC LIMIT 120`,); for (const r of recentOrders) {
       const c = r.order_code.toUpperCase().replace(/[^A-Z0-9]/g, ""); if (c.length >= 6 && compact.includes(c)) {
-        return { orderCode: r.order_code, kind: "showroom" }; } } }
-  if (tableExists(db, "shuffle_credit_orders")) { const recentSh = dbAll<{ order_code: string }>(db,
-      sql`SELECT order_code FROM shuffle_credit_orders ORDER BY id DESC LIMIT 60`,); for (const r of recentSh) {
+        return { orderCode: r.order_code, kind: "showroom", expectedAmountVnd: Math.max(0, Number(r.amount_vnd ?? 0)) }; } } }
+  if (tableExists(db, "shuffle_credit_orders")) { const recentSh = dbAll<{ order_code: string; amount_vnd: number }>(db,
+      sql`SELECT order_code, amount_vnd FROM shuffle_credit_orders ORDER BY id DESC LIMIT 60`,); for (const r of recentSh) {
       const c = String(r.order_code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if (c.length >= 6 && compact.includes(c)) {
-        return { orderCode: r.order_code, kind: "shuffle" }; } } }
-  if (tableExists(db, "student_plus_orders")) { const recentPl = dbAll<{ order_code: string }>(db,
-      sql`SELECT order_code FROM student_plus_orders ORDER BY id DESC LIMIT 60`,); for (const r of recentPl) {
+        return { orderCode: r.order_code, kind: "shuffle", expectedAmountVnd: Math.max(0, Number(r.amount_vnd ?? 0)) }; } } }
+  if (tableExists(db, "student_plus_orders")) { const recentPl = dbAll<{ order_code: string; amount_vnd: number }>(db,
+      sql`SELECT order_code, amount_vnd FROM student_plus_orders ORDER BY id DESC LIMIT 60`,); for (const r of recentPl) {
       const c = String(r.order_code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""); if (c.length >= 6 && compact.includes(c)) {
-        return { orderCode: r.order_code, kind: "student_plus" }; } } }
+        return { orderCode: r.order_code, kind: "student_plus", expectedAmountVnd: Math.max(0, Number(r.amount_vnd ?? 0)) }; } } }
   return null; }
 function mirrorToLegacySepayLog(db: unknown, txId: string, amount: number, status: string, note: string, rawPayload: string, orderId: number | null = null,
 ): void { if (!tableExists(db, "sepay_webhook_logs")) return; try { const nowSec = Math.floor(Date.now() / 1000); const existing = dbAll<{ id: number }>(db,
@@ -1164,9 +1177,9 @@ export async function handleSepayUniversalWebhookV36(req: Request, db: unknown, 
     if (rawApikeyToken && safeTimingEqual(rawApikeyToken, sec)) { authOk = true; authNote = "Khớp khóa Authorization Header"; break; }
     if (xSecretHeader && safeTimingEqual(xSecretHeader, sec)) { authOk = true; authNote = "Khớp khóa X-Secret-Key"; break; } }
   if (!authOk && transferType === "in" && (payCfg.sepayApiToken || (process.env.SEPAY_API_TOKEN ?? "").trim())) {
-    const candidateOrd = findMatchingOrderCodeInTextV36(db, rawContent); if (candidateOrd?.orderCode) { try {
+    const candidateOrd = findMatchingOrderCodeInTextV36(db, rawContent); if (candidateOrd?.orderCode && candidateOrd.expectedAmountVnd > 0) { try {
         const pullCheck = await checkSepayTransactionsApiForOrder(db, { orderCode: candidateOrd.orderCode,
-          expectedAmountVnd: Math.max(1, candidateOrd.expectedAmountVnd || amountVnd), force: true, }); if (pullCheck.matched) { authOk = true;
+          expectedAmountVnd: candidateOrd.expectedAmountVnd, force: true, }); if (pullCheck.matched) { authOk = true;
           authNote = `Xác thực đối soát trực tiếp qua SePay Bank API (${pullCheck.txId ?? "TLS Pull-Verified"})`; } } catch {} } }
   if (!authOk) { recordAuthAuditLog(rawSqlite as any, { eventType: "sepay_webhook_blocked", actorRole: "sepay_webhook", accountKeyRaw: endpointPath, ip,
       outcome: "deny", detailCode: "SEPAY_AUTH_REJECTED", }); return finalizeWebhook(401, false, "auth_rejected",
@@ -2410,8 +2423,8 @@ export async function handleOwnerCmsApiV35(req: Request, url: URL, pathname: str
         try { (rawSqliteV4 as any).query("UPDATE library_exam_questions SET question_type = ?, prompt_tex = ?, options_json = ?, answer_tex = ?, explanation_tex = ? WHERE bank_question_id = ?").run(qType, promptTex, optJson, answerTex, explanationTex, qid); } catch {}
         if (rawVid) {
           const exSv = (rawSqliteV4 as any).query("SELECT id FROM solution_videos WHERE bank_question_id = ? ORDER BY id DESC LIMIT 1").get(qid) as any;
-          if (exSv?.id) (rawSqliteV4 as any).query("UPDATE solution_videos SET title = ?, video_url = ?, updated_at = ? WHERE id = ?").run(vidTitle, normVid, now, exSv.id);
-          else { const bqVis = String(((rawSqliteV4 as any).query("SELECT visibility FROM bank_questions WHERE id = ? LIMIT 1").get(qid) as any)?.visibility ?? "private"); const svVis = bqVis === "public" || bqVis === "public_free" ? "public" : "private"; (rawSqliteV4 as any).query("INSERT INTO solution_videos (title, kind, track, visibility, bank_question_id, owner_id, video_url, created_at, updated_at) VALUES (?, 'solution', 'sgk', ?, ?, 0, ?, ?, ?)").run(vidTitle, svVis, qid, normVid, now, now); }
+          if (exSv?.id) (rawSqliteV4 as any).query("UPDATE solution_videos SET title = ?, video_url = ?, visibility = 'public', updated_at = ? WHERE id = ?").run(vidTitle, normVid, now, exSv.id);
+          else (rawSqliteV4 as any).query("INSERT INTO solution_videos (title, kind, track, visibility, bank_question_id, owner_id, video_url, created_at, updated_at) VALUES (?, 'solution', 'sgk', 'public', ?, 0, ?, ?, ?)").run(vidTitle, qid, normVid, now, now);
         }
         return jsonResp({ ok: true, kind: "question", questionId: qid, source: "bank_questions" });
       }

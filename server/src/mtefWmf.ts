@@ -418,8 +418,8 @@ function layoutTmpl(env: LayoutEnv, tmpl: MtefTmplNode): LayoutBox { const sel =
         const sx = x + hookStartX; const topY = baselineY - radTopFromBase; const botY = baselineY + radBotFromBase;
         const peakX = sx + Math.round(surdW * 0.17); const peakY = botY - Math.min(Math.round(em * 0.52), Math.round(totalRadH * 0.36));
         const startY = peakY + Math.round(em * 0.09); const valleyX = sx + Math.round(surdW * 0.55); const apexX = sx + surdW;
-        canvas.addLine(sx, startY, peakX, peakY, rule);
-        canvas.addLine(peakX, peakY, valleyX, botY, Math.round(rule * 1.65)); canvas.addLine(valleyX, botY, apexX, topY, rule);
+        const wedge = Math.max(rule, Math.round(rule * 1.65)); canvas.addLine(sx, startY, peakX, peakY, rule);
+        canvas.addLine(peakX, peakY, valleyX, botY, wedge); canvas.addLine(valleyX, botY, apexX, topY, rule);
         canvas.addLine(apexX, topY, apexX + rad.width + rightPad, topY, rule); rad.draw(canvas, apexX + Math.round(em * 0.02), baselineY); }, }; }
   if (sel === 12 || sel === 13) { const lineSlot = slots.find((s) => s.node.kind === "line"); const inner = layoutSlotNode(env, lineSlot) ?? makeEmptyBox(em);
     const gap = Math.round(em * 0.14); if (sel === 13) { return { width: inner.width, ascent: inner.ascent + gap + rule, descent: inner.descent,

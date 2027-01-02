@@ -183,7 +183,7 @@ export function normalizeDot5ExamsDb(sqlite: Database): NormalizeExamsReportDot5
     } else if (explicit10InTitle && !explicit12InTitle && !explicit11InTitle) { nextGrade = "10";
     } else if (explicit12InTitle && !explicit11InTitle && !explicit10InTitle) { nextGrade = "12"; } else if (!nextGrade) {
       const mType = oldExamType.match(/\b(?:toán|toan|lớp|lop|khối|khoi)\s*(10|11|12)\b/i); if (mType?.[1]) nextGrade = mType[1];
-      else if (group === "THPT" || group === "VACT" || group === "HSCA") nextGrade = "12"; }
+      else if (group === "THPT" || group === "VACT" || group === "HSCA" || group === "VSAT") nextGrade = "12"; }
     const gradeChanged = hasInferredGrade && nextGrade !== oldGrade && nextGrade !== ""; const typeChanged = nextExamType !== oldExamType;
     const termChanged = hasInferredTerm && nextTerm !== r.inferred_term.trim() && nextTerm !== ""; if (gradeChanged || typeChanged || termChanged) {
       const sets: string[] = []; const params: Array<string | number | null> = []; if (typeChanged) { sets.push("exam_type = ?"); params.push(nextExamType); }

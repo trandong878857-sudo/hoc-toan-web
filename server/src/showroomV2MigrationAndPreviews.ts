@@ -75,6 +75,7 @@ export function cleanPublicExamTitle(rawTitle: string): string { let out = Strin
     .replace(/\.(?:docx|doc|tex|pdf|txt|zip)(?=\b|$|\s|\)|\])/gi, "") .replace(/[._\-]+(?:cleaned|clean|final|fixed|import|converted|copy|v\d+)(?=\b|$)/gi, "")
     .replace(/\s*[—\-·|]\s*chưa rõ mã(?:\s*đề)?/gi, "") .replace(/\s*[—\-·|]\s*chưa rõ năm(?:\s*học)?/gi, "") .replace(/\(\s*chưa rõ[^)]*\)/gi, "");
   if (out.includes("_") && !out.includes("\$")) { out = out.replace(/_+/g, " "); }
+  out = out.replace(/\bMade\s*(\d{2,4})\b/gi, "Mã đề $1").replace(/\bMa\s+de\s*(\d{2,4})\b/gi, "Mã đề $1").replace(/\bMade\b/g, "Mã đề");
   return out.replace(/\s{2,}/g, " ").trim(); }
 function livingTitleKey(raw: string): string { return String(raw ?? "") .normalize("NFD") .replace(/[\u0300-\u036f]/g, "") .replace(/đ/gi, "d") .toLowerCase()
     .replace(/\bso\b/g, " ") .replace(/[^a-z0-9]+/g, " ") .trim() .replace(/\s+/g, " "); }

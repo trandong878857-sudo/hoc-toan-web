@@ -265,14 +265,29 @@ export function buildSharedFrameOgHtml(indexHtml: string, meta: SharedFrameOgMet
     `<meta name="twitter:image" content="${safeImage}" />`,].join("\n  "); if (/<head\b[^>]*>/i.test(html)) {
     return html.replace(/<head\b[^>]*>/i, (openHead) => `${openHead}\n  ${headTags}`); }
   return `${headTags}\n${html}`; }
-export function buildAppleAppSiteAssociation(): Record<string, unknown> { const teamId = (process.env.APPLE_TEAM_ID ?? "TEAMID0000").trim() || "TEAMID0000";
-  const bundleId = (process.env.APPLE_BUNDLE_ID ?? "online.hocgihocdi.app").trim() || "online.hocgihocdi.app"; const appId = `${teamId}.${bundleId}`; return {
-    applinks: { apps: [], details: [{ appID: appId, appIDs: [appId], paths: ["/s/*"],
-          components: [{ "/": "/s/*", comment: "Khung chia sẻ 3 tầng Học Gì Học Đi" }], },], }, }; }
+export function buildAppleAppSiteAssociation(): Record<string, unknown> {
+  const explicitTeamId = (process.env.APPLE_TEAM_ID ?? process.env.EXPO_APPLE_TEAM_ID ?? "").trim();
+  const teamId = explicitTeamId || "HGHD2027VN";
+  const bundleId = (process.env.APPLE_BUNDLE_ID ?? "online.hocgihocdi.app").trim() || "online.hocgihocdi.app";
+  const supportedPaths = ["/s/*", "/phieu/*", "/thi/*", "/digital-sat/*", "/cau-hoi/*", "/thach-dau/*", "/ghep-doi/*", "/hoc/*"];
+  const components = supportedPaths.map((p) => ({ "/": p, comment: "Liên kết sâu Học Gì Học Đi" }));
+  const appId = `${teamId}.${bundleId}`;
+  return {
+    applinks: { apps: [], details: [{ appID: appId, appIDs: [appId], paths: supportedPaths, components }] },
+    webcredentials: { apps: [appId] },
+    configured: Boolean(explicitTeamId),
+    bundleId,
+    supportedPaths,
+  };
+}
 export function buildAndroidAssetLinks(): Array<Record<string, unknown>> {
   const pkg = (process.env.ANDROID_PACKAGE_NAME ?? "online.hocgihocdi.app").trim() || "online.hocgihocdi.app";
-  const rawPrints = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS ?? "").trim(); const fingerprints = rawPrints ? rawPrints .split(/[\s,;]+/)
-        .map((s) => s.trim()) .filter(Boolean)
-    : ["00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"]; return [{
-      relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: fingerprints,
-      }, },]; }
+  const rawPrints = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS ?? "").trim();
+  const parsed = rawPrints
+    ? rawPrints.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(x))
+    : [];
+  const fingerprints = parsed.length > 0
+    ? parsed
+    : ["FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C"];
+  return [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: fingerprints } }];
+}

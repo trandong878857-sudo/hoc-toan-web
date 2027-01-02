@@ -250,7 +250,7 @@ export function remediateWave2DataDb(rawSqlite: RawSqliteW2, opts?: { dryRun?: b
         nextType = CANONICAL_EXAM_TYPE_LABEL_BY_GROUP[group]; }
       let nextGrade = prevGrade; if (hasInferredGrade && !prevGrade) {
         const gm = `${cleanedTitle} ${nextType}`.match(/\b(?:toán|toan|lớp|lop|khối|khoi)\s*(10|11|12)\b/i); if (gm?.[1]) { nextGrade = gm[1];
-        } else if (group === "THPT" || group === "VACT" || group === "HSCA") { nextGrade = "12"; } }
+        } else if (group === "THPT" || group === "VACT" || group === "HSCA" || group === "VSAT") { nextGrade = "12"; } }
       const titleChanged = cleanedTitle.length >= 3 && cleanedTitle !== prevTitle; const typeChanged = nextType !== prevType;
       const gradeChanged = hasInferredGrade && nextGrade !== prevGrade && nextGrade !== ""; if (titleChanged) cleanedTitleCnt += 1;
       if (typeChanged) relabeledCnt += 1; if (gradeChanged) inferredGradeCnt += 1; if ((titleChanged || typeChanged || gradeChanged) && !dryRun) {

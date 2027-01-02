@@ -95,7 +95,7 @@ export function validatePromoCodeForAmount(db: unknown, opts: { code: string; sc
     return { valid: false, reason: "Mã ưu đãi đã hết hạn sử dụng.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
   if (promo.applicableScopes !== "all" && promo.applicableScopes !== opts.scope) {
     return { valid: false, reason: "Mã ưu đãi không áp dụng cho loại sản phẩm này.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
-  if (promo.applicableTiers.length > 0 && opts.tier && !promo.applicableTiers.includes(opts.tier)) {
+  if (promo.applicableTiers.length > 0 && (!opts.tier || !promo.applicableTiers.includes(opts.tier))) {
     return { valid: false, reason: "Mã ưu đãi chỉ áp dụng cho một số gói nhất định.", originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base }; }
   if (base < promo.minOrderVnd) { return { valid: false, reason: `Mã ưu đãi áp dụng cho đơn từ ${promo.minOrderVnd.toLocaleString("vi-VN")}đ trở lên.`,
       originalAmountVnd: base, discountAmountVnd: 0, finalAmountVnd: base, }; }

@@ -4,6 +4,7 @@ import type { Database } from "bun:sqlite"; import { hashClientIpW2, lookupActiv
   STUDENT_COOKIE_NAME, TEACHER_COOKIE_NAME, } from "./staffAuthW2"; import { OWNER_COOKIE_NAME, verifyOwnerSession } from "./owner";
 import { normalizeCasioAccessTier } from "../casioSkillsService"; import { verifySolutionVideoStreamSignature } from "../commercialShowroomService";
 import { getStudentPlusSettings, getStudentPlusStatus } from "../studentPlusService"; import { getArchivedCourseIdsW2Db } from "../policy/w2DataAndCatalog";
+import { checkCommercialSolutionVideoLockedV603 } from "../v603ExamScoringAndPaywall";
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set(["/sepay-webhook", "/api/sepay/ipn", "/api/webhooks/sepay"]);
 const SESSION_COOKIE_RE = /\b(?:ht-owner-session|ht-teacher-session|ht-student-session)\s*=/;
@@ -187,11 +188,28 @@ export function authorizeCasioVideoAccessW3(opts: { db: unknown; sqlite: Databas
                 return { allowed: true, status: 200, reason: "CASIO_QUOTA_UNLOCKED", isPublicSample: false }; } } } } } catch { }
       return { allowed: false, status: 403, reason: "CASIO_PLUS_REQUIRED", isPublicSample: false }; } }
   if (sqlite && sqliteHasTableW3(sqlite, "solution_videos")) { const hasVis = sqliteHasColumnW3(sqlite, "solution_videos", "visibility");
-    const hasOwnerId = sqliteHasColumnW3(sqlite, "solution_videos", "owner_id"); const svRow = sqlite .query(
-        `SELECT id${hasVis ? ", visibility" : ""}${hasOwnerId ? ", owner_id" : ""}
+    const hasOwnerId = sqliteHasColumnW3(sqlite, "solution_videos", "owner_id");
+    const hasKind = sqliteHasColumnW3(sqlite, "solution_videos", "kind");
+    const hasTrack = sqliteHasColumnW3(sqlite, "solution_videos", "track");
+    const hasTitle = sqliteHasColumnW3(sqlite, "solution_videos", "title");
+    const hasBq = sqliteHasColumnW3(sqlite, "solution_videos", "bank_question_id");
+    const svRow = sqlite .query(
+        `SELECT id${hasVis ? ", visibility" : ""}${hasOwnerId ? ", owner_id" : ""}${hasKind ? ", kind" : ""}${hasTrack ? ", track" : ""}${hasTitle ? ", title" : ""}${hasBq ? ", bank_question_id" : ""}
          FROM solution_videos
          WHERE video_url LIKE ? OR video_blob_key LIKE ?
-         LIMIT 1`,) .get(likePattern, likePattern) as { id: number; visibility?: string; owner_id?: number } | null; if (svRow) {
+         LIMIT 1`,) .get(likePattern, likePattern) as { id: number; visibility?: string; owner_id?: number; kind?: string; track?: string; title?: string; bank_question_id?: number | null } | null; if (svRow) {
+      const pw = checkCommercialSolutionVideoLockedV603(sqlite, {
+        videoId: Number(svRow.id),
+        kind: String(svRow.kind ?? "solution"),
+        track: svRow.track ?? "",
+        title: svRow.title ?? "",
+        bankQuestionId: svRow.bank_question_id ?? null,
+        studentId: viewer.studentId ?? null,
+        isStaff: Boolean(viewer.isOwner),
+      });
+      if (pw.locked) {
+        return { allowed: false, status: viewer.role === "guest" ? 401 : 403, reason: "COMMERCIAL_PACK_VIDEO_LOCKED", isPublicSample: false };
+      }
       const isPublic = (!hasVis || svRow.visibility === "public") && (!hasOwnerId || Number(svRow.owner_id ?? 0) === 0); if (isPublic) {
         return { allowed: true, status: 200, reason: "SOLUTION_VIDEO_PUBLIC_SAMPLE", isPublicSample: true }; }
       if (viewer.role === "student" && viewer.studentId) { return { allowed: true, status: 200, reason: "SOLUTION_VIDEO_MEMBER_OK", isPublicSample: false }; }
@@ -240,3 +258,117 @@ export function authorizeLessonPdfAccessW3(opts: { db: unknown; sqlite: Database
           if (minRow?.min_pos !== null && minRow?.min_pos !== undefined && Number(r.position) === Number(minRow.min_pos)) {
             return { allowed: true, status: 200, reason: "LESSON_PDF_FIRST_PREVIEW", isFreePreview: true }; } } } } }
   return { allowed: false, status: 401, reason: "LESSON_PDF_AUTH_REQUIRED", isFreePreview: false }; }
+export function revokeStudentSessionByTokenSqliteW3(sqlite: Database | null | undefined, rawToken: string | null | undefined): void {
+  if (!sqlite || !rawToken) return;
+  const clean = rawToken.trim();
+  if (clean.length < 16) return;
+  try {
+    if (!sqliteHasTableW3(sqlite, "student_sessions")) return;
+    const tokenHash = sha256HexSync(clean.toLowerCase());
+    const tokenHashExact = sha256HexSync(clean);
+    if (sqliteHasColumnW3(sqlite, "student_sessions", "token_hash")) {
+      sqlite.query("DELETE FROM student_sessions WHERE token_hash = ? OR token_hash = ?").run(tokenHash, tokenHashExact);
+    }
+    if (sqliteHasColumnW3(sqlite, "student_sessions", "token")) {
+      sqlite.query("DELETE FROM student_sessions WHERE token = ?").run(clean);
+    }
+  } catch {}
+}
+export function readStudentSessionCookieW3(req: Request): string | null {
+  return readNamedCookieFromRequest(req, STUDENT_COOKIE_NAME);
+}
+export function authorizeLessonVideoAccessW3(opts: {
+  db: unknown;
+  sqlite: Database | null | undefined;
+  relVid: string;
+  url: URL;
+  viewer: MediaViewerW3;
+  verifyBlobSig?: (key: string, exp: string, sig: string) => boolean;
+}): { allowed: boolean; status: 200 | 401 | 403; reason: string; isFreePreview: boolean } {
+  const { db, sqlite, relVid, url, viewer, verifyBlobSig } = opts;
+  const cleanRel = relVid.replace(/^\/+/, "");
+  const baseName = cleanRel.split("/").pop() ?? cleanRel;
+  const expParam = url.searchParams.get("exp") ?? "";
+  const sigParam = url.searchParams.get("sig") ?? "";
+  const vParam = url.searchParams.get("v") ?? "";
+  const vidParam = Number(url.searchParams.get("vid") ?? "0");
+  if (expParam && sigParam) {
+    if (verifyBlobSig && (verifyBlobSig(`lesson-videos/${cleanRel}`, expParam, sigParam) || verifyBlobSig(`lesson-videos/${baseName}`, expParam, sigParam))) {
+      return { allowed: true, status: 200, reason: "SIGNED_LESSON_BLOB", isFreePreview: false };
+    }
+    if (vidParam > 0 && vParam && verifySolutionVideoStreamSignature({ videoId: vidParam, exp: Number(expParam), viewerTag: vParam, sig: sigParam })) {
+      return { allowed: true, status: 200, reason: "SIGNED_LESSON_STREAM", isFreePreview: false };
+    }
+  }
+  if (viewer.role === "owner" || viewer.role === "teacher") {
+    return { allowed: true, status: 200, reason: "STAFF_LESSON_VIDEO_OK", isFreePreview: false };
+  }
+  if (sqlite && sqliteHasTableW3(sqlite, "courses")) {
+    const archivedIds = getArchivedCourseIdsW2Db(db);
+    const hasShelf = sqliteHasColumnW3(sqlite, "courses", "storefront_shelf");
+    const hasPrice = sqliteHasColumnW3(sqlite, "courses", "price_vnd");
+    const matchedCourses = new Set<number>();
+    if (sqliteHasTableW3(sqlite, "lessons")) {
+      const hasIsFreeLesson = sqliteHasColumnW3(sqlite, "lessons", "is_free_preview");
+      const rows = sqlite.query(
+        `SELECT l.id, l.course_id, l.position${hasIsFreeLesson ? ", l.is_free_preview" : ""}${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
+         FROM lessons l INNER JOIN courses c ON c.id = l.course_id
+         WHERE (COALESCE(l.video_url, '') LIKE ? OR COALESCE(l.video_blob_key, '') LIKE ?) AND c.status = 'published'`
+      ).all(`%${baseName}%`, `%${baseName}%`) as Array<any>;
+      for (const r of rows) {
+        const cid = Number(r.course_id);
+        if (archivedIds.has(cid)) continue;
+        matchedCourses.add(cid);
+        if (Number(r.is_free_preview ?? 0) === 1 || (hasPrice && Number(r.price_vnd ?? 1) === 0)) {
+          return { allowed: true, status: 200, reason: "LESSON_VIDEO_FREE_PREVIEW", isFreePreview: true };
+        }
+        if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
+          const minRow = sqlite.query("SELECT MIN(position) AS min_pos FROM lessons WHERE course_id = ?").get(cid) as { min_pos?: number | null } | null;
+          if (minRow?.min_pos != null && Number(r.position) === Number(minRow.min_pos)) {
+            return { allowed: true, status: 200, reason: "LESSON_VIDEO_FIRST_PREVIEW", isFreePreview: true };
+          }
+        }
+      }
+    }
+    if (sqliteHasTableW3(sqlite, "lesson_v4_blueprints")) {
+      const hasPartCol = sqliteHasColumnW3(sqlite, "lesson_v4_blueprints", "part_videos_json");
+      const bpRows = sqlite.query(
+        `SELECT b.course_id, b.position${hasShelf ? ", c.storefront_shelf" : ""}${hasPrice ? ", c.price_vnd" : ""}
+         FROM lesson_v4_blueprints b INNER JOIN courses c ON c.id = b.course_id
+         WHERE (COALESCE(b.video_url, '') LIKE ?${hasPartCol ? " OR COALESCE(b.part_videos_json, '') LIKE ?" : ""}) AND c.status = 'published'`
+      ).all(...(hasPartCol ? [`%${baseName}%`, `%${baseName}%`] : [`%${baseName}%`])) as Array<any>;
+      for (const r of bpRows) {
+        const cid = Number(r.course_id);
+        if (archivedIds.has(cid)) continue;
+        matchedCourses.add(cid);
+        if (hasPrice && Number(r.price_vnd ?? 1) === 0) {
+          return { allowed: true, status: 200, reason: "BLUEPRINT_VIDEO_FREE_COURSE", isFreePreview: true };
+        }
+        if (hasShelf && String(r.storefront_shelf ?? "none") !== "none") {
+          const minRow = sqlite.query("SELECT MIN(position) AS min_pos FROM lesson_v4_blueprints WHERE course_id = ?").get(cid) as { min_pos?: number | null } | null;
+          if (minRow?.min_pos != null && Number(r.position) === Number(minRow.min_pos)) {
+            return { allowed: true, status: 200, reason: "BLUEPRINT_VIDEO_FIRST_PREVIEW", isFreePreview: true };
+          }
+        }
+      }
+    }
+    if (viewer.role === "student" && viewer.studentId) {
+      if (matchedCourses.size === 0) {
+        return { allowed: true, status: 200, reason: "AUTHENTICATED_UNMAPPED_LESSON_VIDEO", isFreePreview: false };
+      }
+      if (sqliteHasTableW3(sqlite, "course_enrollments")) {
+        for (const cid of matchedCourses) {
+          const enr = sqlite.query("SELECT 1 AS ok FROM course_enrollments WHERE student_id = ? AND course_id = ? LIMIT 1").get(viewer.studentId, cid);
+          if (enr) return { allowed: true, status: 200, reason: "ENROLLED_STUDENT_LESSON_VIDEO", isFreePreview: false };
+        }
+      }
+      try {
+        if (getStudentPlusStatus(db, viewer.studentId).isPlus) {
+          return { allowed: true, status: 200, reason: "PLUS_STUDENT_LESSON_VIDEO", isFreePreview: false };
+        }
+      } catch {}
+      return { allowed: false, status: 403, reason: "LESSON_VIDEO_ENROLLMENT_REQUIRED", isFreePreview: false };
+    }
+  }
+  return { allowed: false, status: 401, reason: "LESSON_VIDEO_AUTH_REQUIRED", isFreePreview: false };
+}

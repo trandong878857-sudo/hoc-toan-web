@@ -74,8 +74,8 @@ export function buildOgBannerSvg(): string { return `<?xml version="1.0" encodin
   <rect x="120" y="472" width="330" height="52" rx="26" fill="#22c55e" />
   <text x="285" y="506" text-anchor="middle" fill="#052e16" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">Vào luyện ngay hôm nay →</text>
 </svg>`; }
-export interface RouteSeoMeta { title: string; description: string; canonicalUrl: string; imageUrl: string; ogType?: string; jsonLd: Record<string, unknown>;
-  ssrBodyHtml?: string; }
+export interface RouteSeoMeta { title: string; description: string; canonicalUrl: string; imageUrl: string; jsonLd: Record<string, unknown>;
+  ogType?: string; ssrBodyHtml?: string; }
 const LEGAL_POLICY_SEO: Record<string, { title: string; description: string }> = { "bao-mat-du-lieu": {
     title: "Chính sách Bảo vệ Dữ liệu Cá nhân — Học Gì Học Đi",
     description: "Chính sách thu thập, lưu trữ và bảo vệ dữ liệu cá nhân theo Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 tại hocgihocdi.online.", },
@@ -169,12 +169,12 @@ export function resolveRouteSeoMeta(db: unknown, pathname: string, origin?: stri
   if (clean === "/may-tinh-do-thi") { const base = normalizeOrigin(origin); const canonicalUrl = `${base}/may-tinh-do-thi`; return {
       title: "Máy Tính Đồ Thị Digital SAT Chuẩn Bluebook Miễn Phí — Học Gì Học Đi", description:
         "Máy tính vẽ đồ thị Digital SAT chuẩn Bluebook trực tuyến miễn phí 100%: vẽ hàm số, phương trình đường tròn, bất phương trình, bảng hồi quy y₁ ~ m·x₁ + b, thống kê mean/median/stdev/nCr và bàn phím toán học đầy đủ.",
-      canonicalUrl, ogType: "website", imageUrl: `${base}/og-banner.svg`, jsonLd: { "@context": "https://schema.org",
+      canonicalUrl, ogType: "website", imageUrl: `${base}/og-banner.png`, jsonLd: { "@context": "https://schema.org",
         "@type": "WebApplication", name: "Máy Tính Đồ Thị Digital SAT Chuẩn Bluebook — Học Gì Học Đi", applicationCategory: "EducationalApplication",
         operatingSystem: "Web", url: canonicalUrl, offers: { "@type": "Offer", price: "0", priceCurrency: "VND" }, }, }; }
   const isPrimarySeoRoute = clean === "/" || clean === "/bang-gia" || clean === "/luyen-bam-may";
   const legalSlug = isPrimarySeoRoute ? null : resolveKnownLegalPolicySlug(clean); if (!isPrimarySeoRoute && !legalSlug) { return null; }
-  const base = normalizeOrigin(origin); const imageUrl = `${base}/og-banner.svg`; const snap = getCachedCatalogSeoSnapshot(db); const catalogOfferSummary =
+  const base = normalizeOrigin(origin); const imageUrl = `${base}/og-banner.png`; const snap = getCachedCatalogSeoSnapshot(db); const catalogOfferSummary =
     snap.commerceMode === "hidden" ? "Gói học tập miễn phí 0đ dành cho học sinh và giáo viên Toán 10–11–12."
       : `Gói miễn phí 0đ, Vé trải nghiệm 7 ngày ${snap.tripwirePriceText}, ${snap.examAndSgkCount} gói kỳ thi & SGK ${snap.examAndSgkRangeText}, và các gói Combo ${snap.comboRangeText}.`;
   const baseAppJsonLd: Record<string, unknown> = { "@context": "https://schema.org",
