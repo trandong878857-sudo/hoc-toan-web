@@ -151,7 +151,6 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) { con
                 key={`${item.code}-${model}-${retryNonce}`}
                 src={effectiveUrl ?? undefined}
                 controls
-                autoPlay
                 playsInline
                 preload="metadata"
                 className="casio-lab-video"
@@ -169,7 +168,7 @@ export function CasioTwinVideoCard({ item }: { item: CasioTwinVideoItem }) { con
                 ⛶ Toàn màn hình
               </button>
               {mediaError ? (
-                <div className="form-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+                <div className="form-note" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8, marginTop: 6 }}>
                   <span>Chưa tải được clip {model === "580" ? "fx-580VN X" : "fx-880BTG"}.</span>
                   <button type="button" className="secondary" onClick={() => { setMediaError(false); setRetryNonce((n) => n + 1); }}>Thử tải lại</button>
                 </div>) : null}
@@ -643,7 +642,7 @@ function KnttCasioScannerPanel() { const queryClient = useQueryClient(); const [
                             <div className="casio-skill-form-grid">
                               <label className="field">
                                 <span>Tiêu đề</span>
-                                <input
+                                <input aria-label="Nhập nội dung"
                                   value={draftState.draft.title}
                                   onChange={(e) => setDraftsByKey((prev) => ({ ...prev,
                                       [key]: { ...draftState, draft: { ...draftState.draft, title: e.target.value } }, })) }
@@ -652,12 +651,12 @@ function KnttCasioScannerPanel() { const queryClient = useQueryClient(); const [
                               <label className="field">
                                 <span>Nhãn thao tác &amp; Mã slug</span>
                                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                                  <input
+                                  <input aria-label="Nhập nội dung"
                                     value={draftState.draft.badge}
                                     onChange={(e) => setDraftsByKey((prev) => ({ ...prev,
                                         [key]: { ...draftState, draft: { ...draftState.draft, badge: e.target.value } }, })) }
                                   />
-                                  <input
+                                  <input aria-label="Nhập nội dung"
                                     value={draftState.draft.code}
                                     onChange={(e) => setDraftsByKey((prev) => ({ ...prev,
                                         [key]: { ...draftState, draft: { ...draftState.draft, code: e.target.value } }, })) }
@@ -832,7 +831,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           <div className="casio-skill-form-grid">
             <label className="field">
               <span>Tiêu đề bài tập nền *</span>
-              <input
+              <input aria-label="Vd: Tìm tứ phân vị Q1, Q2, Q3 và Mốt mẫu ghép nhóm"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
@@ -841,7 +840,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Chuyên đề *</span>
-              <input
+              <input aria-label="Vd: Chuyên đề 3 · Thống kê mẫu ghép nhóm (SGK 11–12)"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 required
@@ -850,7 +849,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Nhãn thao tác ngắn</span>
-              <input
+              <input aria-label="Vd: MENU 6 · Statistics hoặc CALC · Công thức SGK"
                 value={badge}
                 onChange={(e) => setBadge(e.target.value)}
                 placeholder="Vd: MENU 6 · Statistics hoặc CALC · Công thức SGK"
@@ -858,7 +857,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Mã định danh (không dấu, tự sinh nếu để trống)</span>
-              <input
+              <input aria-label="Vd: tk-trung-binh-phuong-sai"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="Vd: tk-trung-binh-phuong-sai"
@@ -867,7 +866,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           </div>
           <label className="field">
             <span>Đề bài tập nền SGK (hỗ trợ LaTeX $...$) *</span>
-            <textarea
+            <textarea aria-label="Nhập đề bài mẫu chuẩn SGK để học sinh thực hành trực tiếp trên máy tính (sau đó có thể bấm"
               rows={3}
               required
               value={promptTex}
@@ -878,7 +877,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           <div className="casio-skill-form-grid">
             <label className="field">
               <span>Hướng dẫn bấm Casio fx-580VN X</span>
-              <textarea
+              <textarea aria-label="Vd: SHIFT → MENU → ▼ → 3 → 1 (Bật tần số). Sau đó MENU → 6 → 1..."
                 rows={3}
                 value={steps580Tex}
                 onChange={(e) => setSteps580Tex(e.target.value)}
@@ -887,7 +886,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Hướng dẫn bấm Casio fx-880BTG</span>
-              <textarea
+              <textarea aria-label="Vd: HOME → Statistics → 1-Variable → TOOLS → Tần số bật (On)..."
                 rows={3}
                 value={steps880Tex}
                 onChange={(e) => setSteps880Tex(e.target.value)}
@@ -898,7 +897,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           <div className="casio-skill-form-grid">
             <label className="field">
               <span>Chuỗi phím sáng đèn fx-580 (cách nhau dấu phẩy)</span>
-              <input
+              <input aria-label="shift, menu, cursor-down, 3, 1, menu, 6, 1"
                 value={keys580Raw}
                 onChange={(e) => setKeys580Raw(e.target.value)}
                 placeholder="shift, menu, cursor-down, 3, 1, menu, 6, 1"
@@ -906,7 +905,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Chuỗi phím sáng đèn fx-880 (cách nhau dấu phẩy)</span>
-              <input
+              <input aria-label="menu, 6, 1"
                 value={keys880Raw}
                 onChange={(e) => setKeys880Raw(e.target.value)}
                 placeholder="menu, 6, 1"
@@ -932,7 +931,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           <div className="casio-skill-form-grid">
             <label className="field">
               <span>Đáp số đối chiếu (hỗ trợ LaTeX)</span>
-              <textarea
+              <textarea aria-label="Vd: $x = 2,\\; y = 1$"
                 rows={2}
                 value={expectedTex}
                 onChange={(e) => setExpectedTex(e.target.value)}
@@ -941,7 +940,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             </label>
             <label className="field">
               <span>Mẹo nhớ &amp; Lưu ý tránh bẫy SGK (hỗ trợ LaTeX)</span>
-              <textarea
+              <textarea aria-label="Vd: Nhớ phân biệt $\\sigma_x$ với $s_x$, hoặc không chép Q1/Med/Q3 từ MENU 6 cho bảng ghép"
                 rows={2}
                 value={tipTex}
                 onChange={(e) => setTipTex(e.target.value)}
@@ -952,7 +951,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
           <div className="casio-skill-form-grid">
             <label className="field">
               <span>Video hướng dẫn ngắn từ Kho video (tuỳ chọn)</span>
-              <select
+              <select aria-label="Chọn tùy chọn"
                 value={videoId ?? ""}
                 onChange={(e) => setVideoId(e.target.value ? Number(e.target.value) : null)}
               >
@@ -965,7 +964,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
             {isOwner ? (<div className="casio-skill-owner-box">
                 <label className="field">
                   <span>Tầng quyền truy cập</span>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={accessTier}
                     onChange={(e) => { const next = e.target.value as CasioAccessTier; setAccessTier(next); }}
                   >
@@ -977,7 +976,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
                 <div className="casio-skill-form-grid" style={{ marginTop: 8 }}>
                   <label className="field">
                     <span>Khối lớp (10 / 11 / 12)</span>
-                    <select value={gradeNum} onChange={(e) => setGradeNum(e.target.value)}>
+                    <select aria-label="Chọn tùy chọn" value={gradeNum} onChange={(e) => setGradeNum(e.target.value)}>
                       <option value="">Tự nhận diện</option>
                       <option value="10">Lớp 10</option>
                       <option value="11">Lớp 11</option>
@@ -986,7 +985,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
                   </label>
                   <label className="field">
                     <span>Số chương SGK (1–12)</span>
-                    <input
+                    <input aria-label="Vd: 1"
                       type="number"
                       min={1}
                       max={12}
@@ -998,7 +997,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
                 </div>
                 <label className="field" style={{ marginTop: 8 }}>
                   <span>Thứ tự hiển thị (nhỏ lên trước)</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={9999}

@@ -221,8 +221,8 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
         </div>
       </article></div> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (webUrl.trim().length >= 8 && webSecretInput.trim().length >= 4) { setWebNotice(null); saveWebBridge.mutate(); } }}>
-        <Field required label="Bridge URL (địa chỉ cầu nối trên máy của bạn)"><input value={webUrl} onChange={(event) => setWebUrlInput(event.target.value)} placeholder="Ví dụ: https://… (địa chỉ tunnel trỏ về cầu nối, cổng 8787)" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
-        <Field required label="Bridge Secret"><input type="password" value={webSecretInput} onChange={(event) => setWebSecretInput(event.target.value)} placeholder={data?.geminiWeb.hasConfig ? `Đã lưu: ${data.geminiWeb.maskedSecret} — gõ secret mới nếu muốn đổi, hoặc gõ lại secret cũ khi đổi URL` : "Dán Bridge Secret trùng với secret lúc chạy cầu nối"} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Bridge URL (địa chỉ cầu nối trên máy của bạn)"><input aria-label="Ví dụ: https://… (địa chỉ tunnel trỏ về cầu nối, cổng 8787)" value={webUrl} onChange={(event) => setWebUrlInput(event.target.value)} placeholder="Ví dụ: https://… (địa chỉ tunnel trỏ về cầu nối, cổng 8787)" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Bridge Secret"><input aria-label="Nhập nội dung" type="password" value={webSecretInput} onChange={(event) => setWebSecretInput(event.target.value)} placeholder={data?.geminiWeb.hasConfig ? `Đã lưu: ${data.geminiWeb.maskedSecret} — gõ secret mới nếu muốn đổi, hoặc gõ lại secret cũ khi đổi URL` : "Dán Bridge Secret trùng với secret lúc chạy cầu nối"} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={saveWebBridge.isPending || webUrl.trim().length < 8 || webSecretInput.trim().length < 4}>{saveWebBridge.isPending ? "Đang kiểm tra cầu nối…" : "Kiểm tra & lưu cầu nối"}</button>
       </form>
       {webNotice ? <p className={webNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={webNotice.ok ? "status" : "alert"}>{webNotice.message}</p> : null}
@@ -262,8 +262,8 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       <h4 className="ai-subhead">API key</h4>
       <p className="form-note">Lấy key ở <b>Google AI Studio</b>. Hạn mức tính theo project, không theo key. Key chỉ hiện dạng che, đừng gửi qua chat.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (apiKeyInput.trim().length >= 20) { setAddKeyNotice(null); addKey.mutate(); } }}>
-        <Field label="Tên gợi nhớ cho key (ví dụ: Key project 1)"><input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Key project 1" maxLength={80} autoComplete="off" /></Field>
-        <Field required label="API key Gemini"><input type="password" value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} placeholder="Dán API key (AIza…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field label="Tên gợi nhớ cho key (ví dụ: Key project 1)"><input aria-label="Key project 1" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Key project 1" maxLength={80} autoComplete="off" /></Field>
+        <Field required label="API key Gemini"><input aria-label="Dán API key (AIza…) vào đây" type="password" value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} placeholder="Dán API key (AIza…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addKey.isPending || apiKeyInput.trim().length < 20}>{addKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key"}</button>
       </form>
       {addKeyNotice ? <p className={addKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addKeyNotice.ok ? "status" : "alert"}>{addKeyNotice.message}</p> : null}
@@ -323,8 +323,8 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       <h4 className="ai-subhead">API key</h4>
       <p className="form-note">Lấy key ở <b>Groq Console</b>, không cần thẻ. Hạn mức tính theo tài khoản. Key chỉ hiện dạng che.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (groqApiKeyInput.trim().length >= 20) { setAddGroqKeyNotice(null); addGroqKey.mutate(); } }}>
-        <Field label="Tên gợi nhớ cho key (ví dụ: Key Groq chính)"><input value={groqLabel} onChange={(event) => setGroqLabel(event.target.value)} placeholder="Key Groq chính" maxLength={80} autoComplete="off" /></Field>
-        <Field required label="API key Groq"><input type="password" value={groqApiKeyInput} onChange={(event) => setGroqApiKeyInput(event.target.value)} placeholder="Dán API key (gsk_…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field label="Tên gợi nhớ cho key (ví dụ: Key Groq chính)"><input aria-label="Key Groq chính" value={groqLabel} onChange={(event) => setGroqLabel(event.target.value)} placeholder="Key Groq chính" maxLength={80} autoComplete="off" /></Field>
+        <Field required label="API key Groq"><input aria-label="Dán API key (gsk_…) vào đây" type="password" value={groqApiKeyInput} onChange={(event) => setGroqApiKeyInput(event.target.value)} placeholder="Dán API key (gsk_…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addGroqKey.isPending || groqApiKeyInput.trim().length < 20}>{addGroqKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key Groq"}</button>
       </form>
       {addGroqKeyNotice ? <p className={addGroqKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addGroqKeyNotice.ok ? "status" : "alert"}>{addGroqKeyNotice.message}</p> : null}
@@ -381,16 +381,16 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       </div>
       {data?.freellmapiModel && !(data?.freellmapiModels ?? []).some((model) => model.id === data.freellmapiModel) ? <p className="form-note">Model đang dùng: <code>{data.freellmapiModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flCustomModel.trim()) saveFlSettings.mutate({ model: flCustomModel.trim() }); }}>
-        <Field required label="Hoặc tự nhập model khác của router"><input value={flCustomModel} onChange={(event) => setFlCustomModel(event.target.value)} placeholder="Ví dụ: openai/gpt-oss-120b:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Hoặc tự nhập model khác của router"><input aria-label="Ví dụ: openai/gpt-oss-120b:free" value={flCustomModel} onChange={(event) => setFlCustomModel(event.target.value)} placeholder="Ví dụ: openai/gpt-oss-120b:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flCustomModel.trim()}>Dùng model này</button>
       </form>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flVisionModel.trim()) saveFlSettings.mutate({ model: data?.freellmapiModel ?? "auto", visionModel: flVisionModel.trim() }); }}>
-        <Field required label="Model vision cho lượt ảnh (không dùng auto)"><input value={flVisionModel} onChange={(event) => setFlVisionModelInput(event.target.value)} placeholder="auto:vision" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Model vision cho lượt ảnh (không dùng auto)"><input aria-label="auto:vision" value={flVisionModel} onChange={(event) => setFlVisionModelInput(event.target.value)} placeholder="auto:vision" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <p className="form-note">Tạo chain tên <b>vision</b> trong dashboard FreeLLMAPI, chỉ gồm model đọc được ảnh, rồi để <code>auto:vision</code> ở đây — hoặc nhập một model vision cụ thể.</p>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flVisionModel.trim()}>Lưu model vision</button>
       </form>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flBaseUrl.trim()) saveFlSettings.mutate({ model: data?.freellmapiModel ?? "auto" }); }}>
-        <Field required label="Địa chỉ router FreeLLMAPI"><input value={flBaseUrl} onChange={(event) => setFlBaseUrlInput(event.target.value)} placeholder="http://freellmapi:3001/v1" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Địa chỉ router FreeLLMAPI"><input aria-label="http://freellmapi:3001/v1" value={flBaseUrl} onChange={(event) => setFlBaseUrlInput(event.target.value)} placeholder="http://freellmapi:3001/v1" maxLength={500} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveFlSettings.isPending || !flBaseUrl.trim()}>Lưu địa chỉ router</button>
       </form>
       <p className="form-note">Model <b>auto/fusion</b> cho lượt chữ. Lượt ảnh dùng model vision riêng ở trên, không dùng auto.</p>
@@ -398,8 +398,8 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       <p className="form-note">Lấy key thống nhất trong <b>dashboard FreeLLMAPI</b>. Key từng hãng thêm trong dashboard đó. Key chỉ hiện dạng che.</p>
       <p className="form-note"><b>Minh bạch:</b> FreeLLMAPI chuyển yêu cầu tới hãng bạn đã gắn key; một số host miễn phí có thể dùng prompt để huấn luyện.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (flApiKeyInput.trim().length >= 20) { setAddFlKeyNotice(null); addFlKey.mutate(); } }}>
-        <Field label="Tên gợi nhớ cho key (ví dụ: Key FreeLLMAPI chính)"><input value={flLabel} onChange={(event) => setFlLabel(event.target.value)} placeholder="Key FreeLLMAPI chính" maxLength={80} autoComplete="off" /></Field>
-        <Field required label="Key thống nhất FreeLLMAPI"><input type="password" value={flApiKeyInput} onChange={(event) => setFlApiKeyInput(event.target.value)} placeholder="Dán key (freellmapi-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field label="Tên gợi nhớ cho key (ví dụ: Key FreeLLMAPI chính)"><input aria-label="Key FreeLLMAPI chính" value={flLabel} onChange={(event) => setFlLabel(event.target.value)} placeholder="Key FreeLLMAPI chính" maxLength={80} autoComplete="off" /></Field>
+        <Field required label="Key thống nhất FreeLLMAPI"><input aria-label="Dán key (freellmapi-…) vào đây" type="password" value={flApiKeyInput} onChange={(event) => setFlApiKeyInput(event.target.value)} placeholder="Dán key (freellmapi-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addFlKey.isPending || flApiKeyInput.trim().length < 20}>{addFlKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key FreeLLMAPI"}</button>
       </form>
       {addFlKeyNotice ? <p className={addFlKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addFlKeyNotice.ok ? "status" : "alert"}>{addFlKeyNotice.message}</p> : null}
@@ -457,7 +457,7 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       </div>
       {data?.openrouterModel && !(data?.openrouterModels ?? []).some((model) => model.id === data.openrouterModel) ? <p className="form-note">Model đang dùng: <code>{data.openrouterModel}</code> (model tự nhập của bạn — không nằm trong danh sách có sẵn).</p> : null}
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orCustomModel.trim().endsWith(":free")) saveOrModel.mutate(orCustomModel.trim()); }}>
-        <Field required label="Hoặc tự nhập model “:free” khác"><input value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
+        <Field required label="Hoặc tự nhập model “:free” khác"><input aria-label="Ví dụ: nhà/model:free" value={orCustomModel} onChange={(event) => setOrCustomModel(event.target.value)} placeholder="Ví dụ: nhà/model:free" maxLength={160} autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="secondary" disabled={saveOrModel.isPending || !orCustomModel.trim().endsWith(":free")}>Dùng model này</button>
       </form>
       <p className="form-note">Model có sẵn đều miễn phí và đọc được ảnh. Model tự nhập phải kết thúc <b>:free</b>.</p>
@@ -465,8 +465,8 @@ export function AiSettingsView() { const queryClient = useQueryClient(); const s
       <p className="form-note">Lấy key ở <b>openrouter.ai</b>. Gói miễn phí khoảng 20 lượt/phút, 50 lượt/ngày. Key chỉ hiện dạng che.</p>
       <p className="form-note"><b>Minh bạch:</b> OpenRouter chuyển yêu cầu tới hãng bên thứ ba; một số host miễn phí có thể dùng prompt để huấn luyện.</p>
       <form className="ai-add-key" onSubmit={(event) => { event.preventDefault(); if (orApiKeyInput.trim().length >= 20) { setAddOrKeyNotice(null); addOrKey.mutate(); } }}>
-        <Field label="Tên gợi nhớ cho key (ví dụ: Key OpenRouter chính)"><input value={orLabel} onChange={(event) => setOrLabel(event.target.value)} placeholder="Key OpenRouter chính" maxLength={80} autoComplete="off" /></Field>
-        <Field required label="API key OpenRouter"><input type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
+        <Field label="Tên gợi nhớ cho key (ví dụ: Key OpenRouter chính)"><input aria-label="Key OpenRouter chính" value={orLabel} onChange={(event) => setOrLabel(event.target.value)} placeholder="Key OpenRouter chính" maxLength={80} autoComplete="off" /></Field>
+        <Field required label="API key OpenRouter"><input aria-label="Dán API key (sk-or-v1-…) vào đây" type="password" value={orApiKeyInput} onChange={(event) => setOrApiKeyInput(event.target.value)} placeholder="Dán API key (sk-or-v1-…) vào đây" autoComplete="off" spellCheck={false} /></Field>
         <button type="submit" className="primary" disabled={addOrKey.isPending || orApiKeyInput.trim().length < 20}>{addOrKey.isPending ? "Đang kiểm tra key…" : "Kiểm tra & thêm key OpenRouter"}</button>
       </form>
       {addOrKeyNotice ? <p className={addOrKeyNotice.ok ? "ai-add-notice ok" : "ai-add-notice bad"} role={addOrKeyNotice.ok ? "status" : "alert"}>{addOrKeyNotice.message}</p> : null}

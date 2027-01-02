@@ -150,7 +150,7 @@ function buildDiagnosticQuestionsForCourseV5(db: RawSqliteDb, courseId: number, 
        ORDER BY position ASC, id ASC`,) .all(courseId) as Array<any>; if (blueprints.length === 0) { const hasBank = tableExists(db, "bank_questions");
     const qs: DiagnosticQuestionItemV5[] = []; if (hasBank) { const cRow = tableExists(db, "courses")
         ? db.prepare("SELECT grade, title FROM courses WHERE id = ? LIMIT 1").get(courseId)
-        : null; const g = String(cRow?.grade ?? "12").replace(/[^0-9]/g, "") || "12"; const limitCnt = mode === "mini6" ? 6 : 12;
+        : null; const g = /\b(12|11|10)\b/.exec(String(cRow?.grade ?? ""))?.[1] ?? "12"; const limitCnt = mode === "mini6" ? 6 : 12;
       const bqCols = getCols(db, "bank_questions");
       const optCol = bqCols.has("options_json") ? "options_json" : bqCols.has("choices_json") ? "choices_json" : "'[]'";
       const expCol = bqCols.has("explanation_tex") ? "explanation_tex" : bqCols.has("solution_tex") ? "solution_tex" : "''";
@@ -158,7 +158,7 @@ function buildDiagnosticQuestionsForCourseV5(db: RawSqliteDb, courseId: number, 
       const rows = db .prepare(
           `SELECT id, lesson, question_type, level, prompt_tex, ${optCol} AS opts_raw, answer_tex, ${expCol} AS exp_raw
            FROM bank_questions
-           WHERE (grade = ? OR grade = ?) AND status = 'approved' ${auditCond}
+           WHERE (grade = ? OR grade = ?) AND (status IS NULL OR status NOT IN ('draft', 'quarantined', 'deleted', 'rejected')) ${auditCond}
              AND question_type IN ('multiple_choice', 'true_false', 'short_answer')
            ORDER BY id ASC LIMIT ?`,) .all(g, `Lớp ${g}`, limitCnt) as Array<any>; rows.forEach((r, idx) => { const rawChoices = safeJson<any[]>(r.opts_raw, []);
         const opts = rawChoices.map((c) => (typeof c === "string" ? c : String(c?.text ?? c?.tex ?? ""))); qs.push({ uid: `bank_${r.id}`, position: idx + 1,
@@ -214,7 +214,7 @@ export function getOrStartCourseDiagnosticV5(db: RawSqliteDb, opts: { courseId: 
   const now = Date.now(); if (!opts.forceNew) { const existingDraft = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_diagnostic_attempts")} FROM classroom_v5_diagnostic_attempts
          WHERE student_key = ? AND course_id = ? AND mode = ? AND status = 'draft'
          ORDER BY id DESC LIMIT 1`,) .get(studentKey, courseId, mode) as any; if (existingDraft) {
-      const qs = safeJson<DiagnosticQuestionItemV5[]>(existingDraft.questions_json, []); return { attemptId: Number(existingDraft.id), courseId, mode,
+      const qs = safeJson<DiagnosticQuestionItemV5[]>(existingDraft.questions_json, []); if (qs.length > 0) return { attemptId: Number(existingDraft.id), courseId, mode,
         status: "draft" as const, durationMinutes: Number(existingDraft.duration_minutes || 20), questions: sanitizeQuestionsForClient(qs),
         draftAnswers: safeJson<Record<string, any>>(existingDraft.draft_answers_json, {}), startedAt: Number(existingDraft.started_at), }; } }
   const built = buildDiagnosticQuestionsForCourseV5(db, courseId, mode); const ins = db .prepare(`INSERT INTO classroom_v5_diagnostic_attempts (

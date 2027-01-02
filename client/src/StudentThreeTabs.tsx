@@ -227,7 +227,7 @@ export function StudentTodayTab({ accessCode, sessionToken, onOpenVideo, onGoCla
               <strong>{microDrillOpen ? "Thu gọn ▴" : "Mở ngay ▾"}</strong>
             </button>
             {microDrillOpen ? (<div className="today-micro-body">
-                <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div className="row-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
                   <p className="form-note" style={{ margin: 0 }}>{hub.microDrill3Min.reason}</p>
                   <CasioOpenButton compact />
                 </div>
@@ -276,7 +276,7 @@ export function StudentTodayTab({ accessCode, sessionToken, onOpenVideo, onGoCla
                                   </button>))}
                               </div>
                             </div>); })}
-                      </div>) : (<input
+                      </div>) : (<input aria-label="Nhập nhanh đáp số…"
                         value={microAnswers[q.bankQuestionId] ?? ""}
                         onChange={(e) => setMicroAnswers((prev) => ({ ...prev, [q.bankQuestionId]: e.target.value, })) }
                         placeholder="Nhập nhanh đáp số…"
@@ -411,7 +411,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
       >
         <label className="field">
           <span>Mã lớp (6 ký tự) hoặc Mã vào lớp trong Email (HT...)</span>
-          <input
+          <input aria-label="Ví dụ: K7M2QX hoặc HTHGRYXF6M"
             value={classCode}
             onChange={(e) => { setClassCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 22)); setLookedUp(false); }}
             minLength={6}
@@ -450,7 +450,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
             className="classroom-activation-form"
             onSubmit={(e) => { e.preventDefault(); if (activationCode.trim().length >= 6 && activationCourseId) redeemCode.mutate(); }}
           >
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={activationCourseId}
               onChange={(e) => setActivationCourseId(Number(e.target.value))}
             >
@@ -458,7 +458,7 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
                   {c.title} ({c.grade})
                 </option>))}
             </select>
-            <input
+            <input aria-label="HT-XXXXXX-XXXXXX"
               value={activationCode}
               onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
               placeholder="HT-XXXXXX-XXXXXX"
@@ -487,10 +487,10 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
           <span style={{ fontSize: 12, fontWeight: 900, color: "#047857", letterSpacing: "0.04em" }}>
             ✅ ĐÃ MỞ KHÓA TỰ ĐỘNG VÀO SẢNH TRÊN LỚP
           </span>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900, color: "#0f172a" }}>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
             Chào {magicWelcome.studentName || "em"}, gói “{magicWelcome.courseTitle}” đã sẵn sàng!
           </h2>
-          <div style={{ fontSize: 13.5, color: "#334155" }}>
+          <div style={{ fontSize: 13.5, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
             Tài khoản đang học: <b>{magicWelcome.studentEmail || data.student?.email || "Đã đăng nhập"}</b>
             {magicWelcome.orderCode ? (<>
                 {" "}· Mã vào lớp / Mã đơn: <code style={{ fontWeight: 800, color: "#1d4ed8" }}>{magicWelcome.orderCode}</code>
@@ -512,13 +512,13 @@ export function StudentClassroomTab({ accessCode, sessionToken, data, missions, 
       </div>
       {!magicWelcome.hasPassword && !pwdSavedDone && sessionToken ? (<form
           onSubmit={(e) => { e.preventDefault(); if (firstTimePwd.length >= 8) saveFirstTimePassword.mutate(); }}
-          style={{ background: "#ffffff", border: "1px solid #93c5fd", borderRadius: 12, padding: "12px 14px", display: "grid", gap: 8, }}
+          style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #93c5fd", borderRadius: 12, padding: "12px 14px", display: "grid", gap: 8, }}
         >
           <div style={{ fontSize: 13.5, color: "#1e3a8a", lineHeight: 1.5 }}>
             <b>🔒 Đặt mật khẩu cho tài khoản {magicWelcome.studentEmail} (khuyên dùng):</b> Vì Gmail này chưa từng đăng ký trước khi thanh toán, hệ thống đã tạo sẵn tài khoản cho em. Em hãy đặt mật khẩu bên dưới để lần sau đăng nhập dễ dàng trên điện thoại hoặc máy tính khác:
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <input
+            <input aria-label="Nhập mật khẩu muốn đặt (tối thiểu 8 ký tự)"
               type="password"
               value={firstTimePwd}
               onChange={(e) => setFirstTimePwd(e.target.value)}
@@ -732,7 +732,7 @@ function InlineChunkPractice({ libraryExamId, examTitle, accessCode, sessionToke
                             {pick === "Đ" ? "Đúng" : "Sai"}
                           </button>))}
                       </div>))}
-                  </div>) : (<input
+                  </div>) : (<input aria-label="Nhập đáp án…"
                     disabled={Boolean(submitMutation.data)}
                     value={answers[q.id] ?? ""}
                     onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
@@ -1048,7 +1048,7 @@ export function StudentReviewTab({ accessCode, sessionToken, currentAlgebraCode,
                                 </div>
                               </button>
                               <div className="review-video-marks">
-                                <button
+                                <button disabled={toggleVideoMark.isPending}
                                   type="button"
                                   className={v.liked ? "active" : ""}
                                   aria-pressed={v.liked}
@@ -1056,7 +1056,7 @@ export function StudentReviewTab({ accessCode, sessionToken, currentAlgebraCode,
                                 >
                                   ♥ {v.likeCount}
                                 </button>
-                                <button
+                                <button disabled={toggleVideoMark.isPending}
                                   type="button"
                                   className={v.saved ? "active" : ""}
                                   aria-pressed={v.saved}

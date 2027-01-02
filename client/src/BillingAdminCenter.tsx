@@ -394,7 +394,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               <div className="compliance-form-grid">
                 <label>
                   <span>Loại hình chủ thể</span>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={entityType}
                     onChange={(e) => setEntityType(e.target.value === "Doanh nghiệp" ? "Doanh nghiệp" : "Hộ kinh doanh") }
                   >
@@ -404,7 +404,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Tên đầy đủ trên Giấy chứng nhận ĐKKD</span>
-                  <input
+                  <input aria-label="VD: HỘ KINH DOANH HỌC GÌ HỌC ĐI"
                     value={legalName}
                     onChange={(e) => setLegalName(e.target.value)}
                     placeholder="VD: HỘ KINH DOANH HỌC GÌ HỌC ĐI"
@@ -412,7 +412,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Số Giấy chứng nhận ĐKKD / ĐKDN</span>
-                  <input
+                  <input aria-label="VD: 45A8012345"
                     value={registrationNumber}
                     onChange={(e) => setRegistrationNumber(e.target.value)}
                     placeholder="VD: 45A8012345"
@@ -420,7 +420,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Mã số thuế</span>
-                  <input
+                  <input aria-label="VD: 3901234567"
                     value={taxCode}
                     onChange={(e) => setTaxCode(e.target.value)}
                     placeholder="VD: 3901234567"
@@ -428,7 +428,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Ngày cấp GPKD</span>
-                  <input
+                  <input aria-label="VD: 15/06/2026"
                     value={issueDate}
                     onChange={(e) => setIssueDate(e.target.value)}
                     placeholder="VD: 15/06/2026"
@@ -436,7 +436,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Nơi cấp GPKD</span>
-                  <input
+                  <input aria-label="VD: Phòng Tài chính – Kế hoạch TP. Tây Ninh"
                     value={issuedBy}
                     onChange={(e) => setIssuedBy(e.target.value)}
                     placeholder="VD: Phòng Tài chính – Kế hoạch TP. Tây Ninh"
@@ -444,7 +444,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label className="compliance-field-wide">
                   <span>Địa chỉ trụ sở theo ĐKKD</span>
-                  <input
+                  <input aria-label="Số nhà, đường, phường/xã, tỉnh/thành phố đúng trên GPKD"
                     value={registeredAddress}
                     onChange={(e) => setRegisteredAddress(e.target.value)}
                     placeholder="Số nhà, đường, phường/xã, tỉnh/thành phố đúng trên GPKD"
@@ -452,7 +452,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Người đại diện / Chịu trách nhiệm quản lý</span>
-                  <input
+                  <input aria-label="Họ tên đầy đủ"
                     value={representativeName}
                     onChange={(e) => setRepresentativeName(e.target.value)}
                     placeholder="Họ tên đầy đủ"
@@ -460,7 +460,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Chức danh</span>
-                  <input
+                  <input aria-label="Chủ hộ kinh doanh / Giám đốc"
                     value={representativeTitle}
                     onChange={(e) => setRepresentativeTitle(e.target.value)}
                     placeholder="Chủ hộ kinh doanh / Giám đốc"
@@ -468,7 +468,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Điện thoại hỗ trợ &amp; khiếu nại</span>
-                  <input
+                  <input aria-label="VD: 09xx xxx xxx"
                     value={contactPhone}
                     onChange={(e) => setContactPhone(e.target.value)}
                     placeholder="VD: 09xx xxx xxx"
@@ -476,7 +476,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Email hỗ trợ &amp; bảo vệ dữ liệu cá nhân</span>
-                  <input
+                  <input aria-label="VD: hotro@hocgihocdi.online"
                     type="email"
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
@@ -485,7 +485,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label className="compliance-field-wide">
                   <span>Công bố hạ tầng lưu trữ / máy chủ</span>
-                  <input
+                  <input aria-label="Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare"
                     value={hostingDisclosure}
                     onChange={(e) => setHostingDisclosure(e.target.value)}
                     placeholder="Máy chủ tự quản lý kết nối qua hạ tầng Cloudflare"
@@ -499,7 +499,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               <div className="compliance-form-grid">
                 <label>
                   <span>Ngân hàng Napas (tự đồng bộ VietQR)</span>
-                  <select
+                  <select aria-label="Chọn tùy chọn"
                     value={compBankBin}
                     onChange={(e) => { const nextBin = e.target.value; setCompBankBin(nextBin);
                       const picked = (bankSettingsQuery.data?.banks ?? []).find((b) => b.bin === nextBin); if (picked) setCompBankName(picked.name); }}
@@ -512,7 +512,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Tên hiển thị ngân hàng</span>
-                  <input
+                  <input aria-label="VD: MB Bank / Vietcombank"
                     value={compBankName}
                     onChange={(e) => setCompBankName(e.target.value)}
                     placeholder="VD: MB Bank / Vietcombank"
@@ -520,7 +520,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Chi nhánh (nếu có)</span>
-                  <input
+                  <input aria-label="VD: Chi nhánh Tây Ninh"
                     value={compBankBranch}
                     onChange={(e) => setCompBankBranch(e.target.value)}
                     placeholder="VD: Chi nhánh Tây Ninh"
@@ -528,7 +528,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Số tài khoản</span>
-                  <input
+                  <input aria-label="Số tài khoản nhận chuyển khoản VietQR / SePay"
                     value={compBankAccountNumber}
                     onChange={(e) => setCompBankAccountNumber(e.target.value)}
                     placeholder="Số tài khoản nhận chuyển khoản VietQR / SePay"
@@ -536,7 +536,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Chủ tài khoản (trùng chủ thể GPKD)</span>
-                  <input
+                  <input aria-label="VD: HKD HOC GI HOC DI hoặc NGUYEN VAN A"
                     value={compBankAccountHolder}
                     onChange={(e) => setCompBankAccountHolder(e.target.value)}
                     placeholder="VD: HKD HOC GI HOC DI hoặc NGUYEN VAN A"
@@ -559,7 +559,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               <div className="compliance-form-grid">
                 <label className="compliance-field-wide">
                   <span>Đường dẫn hồ sơ trên Cổng Bộ Công Thương (online.gov.vn)</span>
-                  <input
+                  <input aria-label="http://online.gov.vn/Home/WebDetails/..."
                     value={bctProfileUrl}
                     onChange={(e) => setBctProfileUrl(e.target.value)}
                     placeholder="http://online.gov.vn/Home/WebDetails/..."
@@ -567,7 +567,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label className="compliance-field-wide">
                   <span>Mã HTML Logo Xanh do online.gov.vn cấp (tùy chọn — hệ thống tự lọc an toàn)</span>
-                  <textarea
+                  <textarea aria-label="<a href='http://online.gov.vn/Home/WebDetails/...' target='_blank'><img src='...' alt='Đã "
                     rows={3}
                     value={bctCustomHtml}
                     onChange={(e) => setBctCustomHtml(e.target.value)}
@@ -600,7 +600,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
             <div className="compliance-form-grid">
               <label>
                 <span>Mã ưu đãi (3–24 ký tự không dấu)</span>
-                <input
+                <input aria-label="VD: KHAITRUONG30 hoặc THAYDONG20"
                   value={promoCodeInput}
                   onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
                   placeholder="VD: KHAITRUONG30 hoặc THAYDONG20"
@@ -608,7 +608,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               </label>
               <label>
                 <span>Mô tả hiển thị cho người mua</span>
-                <input
+                <input aria-label="VD: Ưu đãi mùa thi giảm 20%"
                   value={promoLabelInput}
                   onChange={(e) => setPromoLabelInput(e.target.value)}
                   placeholder="VD: Ưu đãi mùa thi giảm 20%"
@@ -616,22 +616,22 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               </label>
               <label>
                 <span>Kiểu giảm giá</span>
-                <select value={promoKind} onChange={(e) => setPromoKind(e.target.value === "fixed_vnd" ? "fixed_vnd" : "percent")}>
+                <select aria-label="Chọn tùy chọn" value={promoKind} onChange={(e) => setPromoKind(e.target.value === "fixed_vnd" ? "fixed_vnd" : "percent")}>
                   <option value="percent">Giảm theo phần trăm (%)</option>
                   <option value="fixed_vnd">Giảm số tiền cố định (VNĐ)</option>
                 </select>
               </label>
               <label>
                 <span>{promoKind === "percent" ? "Mức giảm (1–90%)" : "Số tiền giảm (VNĐ)"}</span>
-                <input type="number" min={1} value={promoValue} onChange={(e) => setPromoValue(e.target.value)} />
+                <input aria-label="Nhập nội dung" type="number" min={1} value={promoValue} onChange={(e) => setPromoValue(e.target.value)} />
               </label>
               <label>
                 <span>Trần giảm tối đa (VNĐ, để trống = không giới hạn)</span>
-                <input type="number" min={0} step={1000} value={promoMaxDiscount} onChange={(e) => setPromoMaxDiscount(e.target.value)} placeholder="VD: 50000" />
+                <input aria-label="VD: 50000" type="number" min={0} step={1000} value={promoMaxDiscount} onChange={(e) => setPromoMaxDiscount(e.target.value)} placeholder="VD: 50000" />
               </label>
               <label>
                 <span>Phạm vi áp dụng</span>
-                <select value={promoScope} onChange={(e) => setPromoScope(e.target.value as "all" | "student_plus" | "course" | "shuffle")}>
+                <select aria-label="Chọn tùy chọn" value={promoScope} onChange={(e) => setPromoScope(e.target.value as "all" | "student_plus" | "course" | "shuffle")}>
                   <option value="all">Tất cả (Plus, Khóa học, Trộn đề)</option>
                   <option value="student_plus">Chỉ Học Tốt Plus</option>
                   <option value="course">Chỉ Khóa học / Bộ đề</option>
@@ -640,19 +640,19 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               </label>
               <label>
                 <span>Giới hạn tổng lượt (để trống = không giới hạn)</span>
-                <input type="number" min={1} value={promoMaxUses} onChange={(e) => setPromoMaxUses(e.target.value)} placeholder="VD: 100" />
+                <input aria-label="VD: 100" type="number" min={1} value={promoMaxUses} onChange={(e) => setPromoMaxUses(e.target.value)} placeholder="VD: 100" />
               </label>
               <label>
                 <span>Email Giáo viên Đại sứ (nếu là mã giới thiệu)</span>
-                <input type="email" value={promoTeacherEmail} onChange={(e) => setPromoTeacherEmail(e.target.value)} placeholder="email.giaovien@gmail.com" />
+                <input aria-label="email.giaovien@gmail.com" type="email" value={promoTeacherEmail} onChange={(e) => setPromoTeacherEmail(e.target.value)} placeholder="email.giaovien@gmail.com" />
               </label>
               <label>
                 <span>Thưởng lượt trộn đề / mỗi đơn paid</span>
-                <input type="number" min={0} max={500} value={promoRewardCredits} onChange={(e) => setPromoRewardCredits(e.target.value)} />
+                <input aria-label="Nhập nội dung" type="number" min={0} max={500} value={promoRewardCredits} onChange={(e) => setPromoRewardCredits(e.target.value)} />
               </label>
               <label>
                 <span>% ghi nhận hoa hồng đối soát (0–50%)</span>
-                <input type="number" min={0} max={50} value={promoCommissionPct} onChange={(e) => setPromoCommissionPct(e.target.value)} />
+                <input aria-label="Nhập nội dung" type="number" min={0} max={50} value={promoCommissionPct} onChange={(e) => setPromoCommissionPct(e.target.value)} />
               </label>
             </div>
             <div className="row-actions" style={{ marginTop: 12 }}>
@@ -782,7 +782,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               <div className="billing-quota-grid">
                 <label>
                   <span>Đề tự luyện miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={100}
@@ -792,7 +792,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Lời giải chi tiết miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={200}
@@ -802,7 +802,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Lượt Gia sư AI miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={100}
@@ -812,7 +812,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Trần Gia sư AI gói Plus / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={500}
@@ -822,7 +822,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Trần AI chấm tự luận Plus / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={200}
@@ -832,7 +832,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Mức câu hiện nổi bật Hỏi sâu (1–4)</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={4}
@@ -842,7 +842,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Câu hỏi sâu miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={50}
@@ -852,7 +852,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Câu hỏi sâu gói Plus / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={200}
@@ -862,7 +862,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Số lượt hỏi-đáp tối đa / câu</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={2}
                     max={20}
@@ -872,7 +872,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>💬 Hỏi liền miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={100}
@@ -882,7 +882,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>💬 Trần Hỏi liền gói Plus / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={300}
@@ -892,7 +892,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>🧮 Số chuyên đề Casio Plus mở thử miễn phí / ngày</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={20}
@@ -932,7 +932,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                   >
                     + Thêm gói mới
                   </button>
-                  <button
+                  <button disabled={savePlusSettings.isPending}
                     type="button"
                     className="secondary"
                     onClick={() => { const reset = DEFAULT_STUDENT_PLUS_PKGS.map((p) => ({ ...p })); setPlusPackages(reset);
@@ -958,13 +958,13 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                   <tbody>
                     {plusPackages.map((pkg, idx) => (<tr key={pkg.id}>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={pkg.label}
                             onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),) }
                           />
                         </td>
                         <td>
-                          <select
+                          <select aria-label="Chọn tùy chọn"
                             value={pkg.tier ?? (pkg.days <= 30 ? "exam_pro" : "self_paced_plus")}
                             onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => i === idx ? { ...p,
                                         tier: e.target.value as "exam_only" | "exam_pro" | "self_paced_plus", }
@@ -976,7 +976,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                           </select>
                         </td>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             type="number"
                             min={1}
                             max={3650}
@@ -987,7 +987,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                           />
                         </td>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             type="number"
                             min={1000}
                             step={1000}
@@ -999,7 +999,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                           />
                         </td>
                         <td>
-                          <input
+                          <input aria-label="VD: Phổ biến"
                             value={pkg.badge}
                             placeholder="VD: Phổ biến"
                             onChange={(e) => setPlusPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, badge: e.target.value } : p)),) }
@@ -1043,14 +1043,14 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 className="billing-grant-row"
                 onSubmit={(e) => { e.preventDefault(); grantPlusDays.mutate(); }}
               >
-                <input
+                <input aria-label="Email học sinh (vd: hocsinh@gmail.com)"
                   type="email"
                   required
                   value={grantStudentEmail}
                   onChange={(e) => setGrantStudentEmail(e.target.value)}
                   placeholder="Email học sinh (vd: hocsinh@gmail.com)"
                 />
-                <input
+                <input aria-label="Số ngày (vd 14, -7)"
                   type="number"
                   required
                   style={{ width: 120 }}
@@ -1125,7 +1125,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
               <div className="billing-quota-grid">
                 <label>
                   <span>Lượt tặng khi đăng ký</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={0}
                     max={100}
@@ -1135,7 +1135,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Số mã đề tối đa (Free)</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={50}
@@ -1145,7 +1145,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 </label>
                 <label>
                   <span>Số mã đề tối đa (Trả phí)</span>
-                  <input
+                  <input aria-label="Nhập nội dung"
                     type="number"
                     min={1}
                     max={200}
@@ -1166,13 +1166,13 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                   <tbody>
                     {shPackages.map((pkg, idx) => (<tr key={pkg.id}>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             value={pkg.label}
                             onChange={(e) => setShPackages((prev) => prev.map((p, i) => (i === idx ? { ...p, label: e.target.value } : p)),) }
                           />
                         </td>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             type="number"
                             min={1}
                             style={{ width: 90 }}
@@ -1182,7 +1182,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                           />
                         </td>
                         <td>
-                          <input
+                          <input aria-label="Nhập nội dung"
                             type="number"
                             min={1000}
                             step={1000}
@@ -1215,14 +1215,14 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
                 className="billing-grant-row"
                 onSubmit={(e) => { e.preventDefault(); grantShuffleCredits.mutate(); }}
               >
-                <input
+                <input aria-label="Email giáo viên"
                   type="email"
                   required
                   value={grantTeacherEmail}
                   onChange={(e) => setGrantTeacherEmail(e.target.value)}
                   placeholder="Email giáo viên"
                 />
-                <input
+                <input aria-label="Số lượt (vd 10, -2)"
                   type="number"
                   required
                   style={{ width: 120 }}
