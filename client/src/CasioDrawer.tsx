@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePublicComplianceConfig } from "./LegalFooter"; import { ShareFrameButton } from "./ShareFrameButton";
 import { CasioDrawerVideoModal } from "./StudentCasioHub"; import { toast } from "./Toast"; import { useEscapeDismiss } from "./useEscapeDismiss";
@@ -37,7 +38,7 @@ export function normalizeCasioExportedResult(data: unknown): string { const clea
   if (typeof obj.fText === "string" && obj.fText.trim()) { return cleanMinus(obj.fText); }
   return ""; }
 async function copyTextSafe(text: string): Promise<boolean> { if (!text) return false; try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") { await navigator.clipboard.writeText(text); return true; } } catch { }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") { await navigator.clipboard.writeText(text); return true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   try { const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "true"); ta.style.position = "fixed";
     ta.style.left = "-9999px"; document.body.appendChild(ta); ta.select(); const ok = document.execCommand("copy"); document.body.removeChild(ta); return ok;
   } catch { return false; } }
@@ -96,10 +97,10 @@ export function CasioGuideButton({ keys, label = "✨ Hướng dẫn bấm máy"
     </button>); }
 function readInitialModel(): CasioModel { try { const preferred = window.localStorage.getItem(PREFERRED_MODEL_KEY);
     if (preferred === "580" || preferred === "880") return preferred; const saved = window.localStorage.getItem(STORAGE_MODEL_KEY);
-    if (saved === "580" || saved === "880") return saved; } catch { }
+    if (saved === "580" || saved === "880") return saved; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return "580"; }
 function readInitialViewPreset(): CasioViewPreset { try { const saved = window.localStorage.getItem(STORAGE_VIEW_KEY);
-    if (saved === "fit" || saved === "scroll-100" || saved === "scroll-115") return saved; } catch { }
+    if (saved === "fit" || saved === "scroll-100" || saved === "scroll-115") return saved; } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return "fit"; }
 function presetToMessage(preset: CasioViewPreset,): { hocgihocdi: "setViewMode"; mode: "fit" | "scroll"; zoom: number; forceResize: boolean } {
   if (preset === "scroll-115") return { hocgihocdi: "setViewMode", mode: "scroll", zoom: 1.15, forceResize: true };
@@ -115,7 +116,7 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
   const [isDesktop, setIsDesktop] = useState<boolean>(() => typeof window !== "undefined" ? window.innerWidth >= 1024 : true,);
   const [dockWidth, setDockWidth] = useState<number>(390); const [sheetHeightVh, setSheetHeightVh] = useState<number>(60);
   const [floating, setFloating] = useState<boolean>(() => typeof window !== "undefined" ? window.innerWidth >= 1024 : true,);
-  const [peeking, setPeeking] = useState<boolean>(false);
+  const [peeking, setPeeking] = useState<boolean>(false); const [vinacalDrawerMode, setVinacalDrawerMode] = useState(false);
   const [shareCtx, setShareCtx] = useState<{ slug: string; title?: string } | null>(() => currentCasioShareCtx);
   const [shareBlockedByExam, setShareBlockedByExam] = useState<boolean>(() => examInProgressLocked); useEffect(() => { const sync = () => {
       setShareCtx(currentCasioShareCtx); setShareBlockedByExam(examInProgressLocked); }; window.addEventListener(SHARE_CTX_EVENT, sync);
@@ -132,21 +133,21 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
   const pendingExportIdRef = useRef<number | null>(null); const exportTimeoutRef = useRef<number | null>(null);
   const ensureModelMounted = useCallback((m: CasioModel) => { setMountedModels((prev) => (prev[m] ? prev : { ...prev, [m]: true })); }, []);
   const postViewPresetToModel = useCallback((targetModel: CasioModel, preset: CasioViewPreset) => { const win = iframeRefs.current[targetModel]?.contentWindow;
-    if (!win) return; try { win.postMessage(presetToMessage(preset), window.location.origin); } catch { } }, []); const syncModelViewport = useCallback(
-    (targetModel: CasioModel, preset: CasioViewPreset) => { const dispatchSync = () => { try { window.dispatchEvent(new Event("resize")); } catch { }
+    if (!win) return; try { win.postMessage(presetToMessage(preset), window.location.origin); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); const syncModelViewport = useCallback(
+    (targetModel: CasioModel, preset: CasioViewPreset) => { const dispatchSync = () => { try { window.dispatchEvent(new Event("resize")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         postViewPresetToModel(targetModel, preset); }; if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
         window.requestAnimationFrame(dispatchSync); } else { dispatchSync(); }
-      window.setTimeout(() => postViewPresetToModel(targetModel, preset), 180); window.setTimeout(() => postViewPresetToModel(targetModel, preset), 450); },
+      scheduleManagedTimeoutV605(() => postViewPresetToModel(targetModel, preset), 180); scheduleManagedTimeoutV605(() => postViewPresetToModel(targetModel, preset), 450); },
     [postViewPresetToModel],); const selectModel = useCallback((next: CasioModel) => { setModel(next); ensureModelMounted(next); try {
-        window.localStorage.setItem(STORAGE_MODEL_KEY, next); window.localStorage.setItem(PREFERRED_MODEL_KEY, next); } catch { }
+        window.localStorage.setItem(STORAGE_MODEL_KEY, next); window.localStorage.setItem(PREFERRED_MODEL_KEY, next); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       syncModelViewport(next, viewPreset); }, [ensureModelMounted, syncModelViewport, viewPreset],); const selectViewPreset = (next: CasioViewPreset) => {
-    setViewPreset(next); try { window.localStorage.setItem(STORAGE_VIEW_KEY, next); } catch { }
+    setViewPreset(next); try { window.localStorage.setItem(STORAGE_VIEW_KEY, next); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     syncModelViewport("580", next); syncModelViewport("880", next); }; const sendHello = useCallback((targetModel: CasioModel) => {
     const win = iframeRefs.current[targetModel]?.contentWindow; if (!win) return; try {
-      win.postMessage({ bitex: "hello", id: Date.now() }, window.location.origin); } catch { } }, []); const postHighlightToModel = useCallback(
+      win.postMessage({ bitex: "hello", id: Date.now() }, window.location.origin); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); const postHighlightToModel = useCallback(
     (targetModel: CasioModel, keys: string[], label?: string) => { const win = iframeRefs.current[targetModel]?.contentWindow; if (!win) return; try {
         win.postMessage({ bitex: "highlight", id: Date.now(), keys }, window.location.origin);
-        setActiveGuideLabel(keys.length > 0 ? label || `Đang dẫn ${keys.length} phím` : ""); } catch { } }, [],); const handleCopyResult = useCallback(() => {
+        setActiveGuideLabel(keys.length > 0 ? label || `Đang dẫn ${keys.length} phím` : ""); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [],); const handleCopyResult = useCallback(() => {
     const win = iframeRefs.current[model]?.contentWindow; if (!win) { toast.info("Máy tính đang khởi tạo", "Đợi một chút rồi bấm Chép kết quả lại nhé.");
       return; }
     const reqId = Date.now(); pendingExportIdRef.current = reqId; setCopyingResult(true); if (exportTimeoutRef.current !== null) {
@@ -167,8 +168,8 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
   }, [enabled, drawerState, isDesktop, sheetHeightVh]); useEffect(() => { if (!enabled) return; const onDocFocusIn = (ev: FocusEvent) => {
       const target = ev.target as HTMLElement | null; if (!target) return; if (target.matches("input, textarea, select, [contenteditable='true']")) {
         setIframeFocused(false); (["580", "880"] as const).forEach((m) => { const ifr = iframeRefs.current[m]; if (ifr && document.activeElement === ifr) {
-            try { ifr.blur(); } catch { } }
-          try { ifr?.contentWindow?.postMessage({ hocgihocdi: "blurSelf" }, window.location.origin); } catch { } }); } };
+            try { ifr.blur(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
+          try { ifr?.contentWindow?.postMessage({ hocgihocdi: "blurSelf" }, window.location.origin); } catch (_errV605) { recordHandledCatchV605(_errV605); } }); } };
     document.addEventListener("focusin", onDocFocusIn, true); return () => document.removeEventListener("focusin", onDocFocusIn, true); }, [enabled]);
   useEffect(() => { if (drawerState === "open") { syncModelViewport(model, viewPreset); }
   }, [drawerState, viewPreset, model, dockWidth, sheetHeightVh, floatSize, floating, syncModelViewport]); useEffect(() => {
@@ -216,7 +217,7 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
         if (typeof window !== "undefined" && window.innerWidth < 768) { setSheetHeightVh(74); selectViewPreset("fit"); }
         setDrawerState("open"); if (bridgeReady[target]) { postHighlightToModel(target, detail.keys, detail.label); } else {
           pendingHighlightRef.current = { model: target, keys: detail.keys, label: detail.label }; sendHello(target);
-          window.setTimeout(() => sendHello(target), 600); } } }; const onKeyDown = (e: KeyboardEvent) => {
+          scheduleManagedTimeoutV605(() => sendHello(target), 600); } } }; const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "c") { e.preventDefault(); setDrawerState((cur) => { if (cur === "open") {
             setIframeFocused(false); return "closed"; }
           ensureModelMounted(model); return "open"; }); } }; window.addEventListener(CONTROL_EVENT, onControl); window.addEventListener("keydown", onKeyDown);
@@ -291,30 +292,30 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
               <button
                 type="button"
                 role="tab"
-                aria-selected={model === "580"}
-                className={model === "580" ? "active" : ""}
-                onClick={() => selectModel("580")}
+                aria-selected={model === "580" && !vinacalDrawerMode}
+                className={model === "580" && !vinacalDrawerMode ? "active" : ""}
+                onClick={() => { setVinacalDrawerMode(false); selectModel("580"); }}
               >
                 fx-580VN X
               </button>
               <button
                 type="button"
                 role="tab"
-                aria-selected={model === "880"}
-                className={model === "880" ? "active" : ""}
-                onClick={() => selectModel("880")}
+                aria-selected={model === "880" && !vinacalDrawerMode}
+                className={model === "880" && !vinacalDrawerMode ? "active" : ""}
+                onClick={() => { setVinacalDrawerMode(false); selectModel("880"); }}
               >
                 fx-880BTG
               </button>
               <button
                 type="button"
                 role="tab"
-                aria-selected={false}
-                aria-disabled="true"
-                disabled
-                title="Đang hoàn thiện bộ giả lập Vinacal 680EX Plus"
+                aria-selected={vinacalDrawerMode}
+                className={vinacalDrawerMode ? "active" : ""}
+                title="Chế độ tương thích phím Vinacal 680EX Plus"
+                onClick={() => { setVinacalDrawerMode(true); selectModel("580"); }}
               >
-                Vinacal · Sắp có
+                Vinacal 680EX+
               </button>
             </div>
             <div className="casio-head-controls">
@@ -425,7 +426,7 @@ type PointerAction = | { kind: "move-float"; startX: number; startY: number; ori
                     scrolling="yes"
                     style={isInteracting ? { pointerEvents: "none" } : undefined}
                     allow="clipboard-write"
-                    onLoad={() => { sendHello(m); syncModelViewport(m, viewPreset); window.setTimeout(() => sendHello(m), 450); }}
+                    onLoad={() => { sendHello(m); syncModelViewport(m, viewPreset); scheduleManagedTimeoutV605(() => sendHello(m), 450); }}
                   />
                 </div>) : null,)}
             {isInteracting ? <div className="casio-iframe-shield" /> : null}

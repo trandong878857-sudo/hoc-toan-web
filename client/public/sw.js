@@ -1,3 +1,4 @@
+function swFetchV605(req, ms = 20000) { const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms); return fetch(req, { signal: ac.signal }).finally(() => clearTimeout(t)); }
 const SW_VERSION = "__SW_VERSION__"; const PRECACHE_URLS = __PRECACHE_URLS__; const CACHE_NAME = `hoc-toan-static-v105-${SW_VERSION}`;
 const HASHED_ASSET_PATH_RE = /^\/assets\/[A-Za-z0-9._-]+-[A-Za-z0-9]{6,}\.(?:js|mjs|css|woff2|woff|ttf|webp|avif|png|jpg|jpeg|gif|svg|ico|wasm)$/;
 const KATEX_STATIC_PATH_RE = /^\/katex\/[A-Za-z0-9._/-]+\.(?:css|woff2|woff|ttf)$/; function isStaticAllowlistPath(pathname) {
@@ -19,7 +20,7 @@ const OFFLINE_FALLBACK_HTML = '<!doctype html><html lang="vi"><head><meta charse
   "</main></body></html>"; self.addEventListener("install", (event) => { const origin = (self.location && self.location.origin) || "https://hocgihocdi.online";
   const safePrecacheUrls = (Array.isArray(PRECACHE_URLS) ? PRECACHE_URLS : []).filter((rawUrl) => { try { const parsed = new URL(rawUrl, origin);
       return parsed.origin === origin && isStaticAllowlistPath(parsed.pathname); } catch { return false; } }); event.waitUntil(caches .open(CACHE_NAME)
-      .then((cache) => (safePrecacheUrls.length > 0 ? Promise.allSettled(safePrecacheUrls.map((u) => fetch(u).then((r) => (isCacheableStaticResponse(r) ? cache.put(u, r) : undefined)))) : undefined)) .then(() => self.skipWaiting()),); });
+      .then((cache) => (safePrecacheUrls.length > 0 ? Promise.allSettled(safePrecacheUrls.map((u) => swFetchV605(u, 15000).then((r) => (isCacheableStaticResponse(r) ? cache.put(u, r) : undefined)))) : undefined)) .then(() => self.skipWaiting()),); });
 self.addEventListener("activate", (event) => { const origin = (self.location && self.location.origin) || "https://hocgihocdi.online";
   event.waitUntil(caches .keys() .then((keys) => Promise.all(keys .filter((key) => key !== CACHE_NAME) .map((key) => caches.delete(key)),),)
       .then(() => caches.open(CACHE_NAME)) .then((cache) => cache.keys().then((requests) => Promise.all(requests.map((req) => { try {
@@ -28,10 +29,10 @@ self.addEventListener("activate", (event) => { const origin = (self.location && 
               return false; }),),),) .then(() => self.clients.claim()),); }); self.addEventListener("fetch", (event) => { const { request } = event;
   if (!request || request.method !== "GET") return; let url; try { url = new URL(request.url); } catch { return; }
   if (!self.location || url.origin !== self.location.origin) return; if (isAlwaysNetworkBypassPath(url.pathname)) return;
-  if (request.mode === "navigate" && !isStaticAllowlistPath(url.pathname)) { event.respondWith(fetch(request).catch(() => new Response(OFFLINE_FALLBACK_HTML, {
+  if (request.mode === "navigate" && !isStaticAllowlistPath(url.pathname)) { event.respondWith(swFetchV605(request, 20000).catch(() => new Response(OFFLINE_FALLBACK_HTML, {
             status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", }, }),),); return; }
   if (!isStaticAllowlistPath(url.pathname)) return; event.respondWith(caches.open(CACHE_NAME).then((cache) => cache.match(request).then((cached) => {
         if (cached && isCacheableStaticResponse(cached)) { return cached; }
-        const cleanupPromise = cached ? cache.delete(request) : Promise.resolve(false); return cleanupPromise.then(() => fetch(request).then((response) => {
+        const cleanupPromise = cached ? cache.delete(request) : Promise.resolve(false); return cleanupPromise.then(() => swFetchV605(request, 20000).then((response) => {
             if (isCacheableStaticResponse(response)) { const copy = response.clone(); cache.put(request, copy); }
             return response; }),); }),),); });

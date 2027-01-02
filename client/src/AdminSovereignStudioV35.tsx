@@ -1,3 +1,4 @@
+import { confirmDialogV605, promptDialogV605, recordHandledCatchV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useState, type ChangeEvent, type ComponentType } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api"; import { AdminRevenueAndOrdersCard,
   AdminSepayAndEmailControlCenterV36, type CheckoutUiClientV36, } from "./CheckoutSepayV34"; import { toast } from "./Toast";
@@ -28,7 +29,7 @@ const POLICY_PAGE_CATALOG_V36: Array<{ slug: string; label: string }> = [
   { slug: "giai-quyet-khieu-nai", label: "5. Quy trình tiếp nhận & giải quyết khiếu nại (/chinh-sach/giai-quyet-khieu-nai)" },];
 async function cmsFetch<T = unknown>(path: string, body?: Record<string, unknown>): Promise<T> {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null; let timedOut = false; const timerId = setTimeout(() => {
-    timedOut = true; try { controller?.abort(); } catch {} }, 15_000); try { const r = await fetch(`/api/docx-shuffle/admin/cms/${path}`, {
+    timedOut = true; try { controller?.abort(); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 15_000); try { const r = await fetch(`/api/docx-shuffle/admin/cms/${path}`, {
       method: body ? "POST" : "GET", credentials: "include", signal: controller?.signal, headers: body
         ? { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }
         : { "x-requested-with": "XMLHttpRequest" }, body: body ? JSON.stringify(body) : undefined, });
@@ -63,7 +64,7 @@ if (typeof document !== "undefined" && !document.getElementById("ht-v37-katex-up
     }
   `; document.head.appendChild(st); }
 export function useStorefrontUiConfigV35() { const q = useQuery({ queryKey: ["showroom-ui-config-v35"], queryFn: async () => {
-      const r = await fetch("/api/showroom/ui-config"); if (!r.ok) return null; return (await r.json()) as StorefrontUiConfigClientV35; }, staleTime: 20_000,
+      const r = await fetchWithTimeoutV605("/api/showroom/ui-config"); if (!r.ok) return null; return (await r.json()) as StorefrontUiConfigClientV35; }, staleTime: 20_000,
   }); useEffect(() => { if (typeof document === "undefined") return; const hideAi = Boolean(q.data?.disableStudentAiUi);
     document.documentElement.classList.toggle("ht-v35-no-student-ai", hideAi); if (!document.getElementById("ht-v35-no-ai-style")) {
       const st = document.createElement("style"); st.id = "ht-v35-no-ai-style"; st.textContent = `
@@ -539,7 +540,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                           type="button"
                           className="secondary"
                           style={{ color: "#dc2626" }}
-                          onClick={async () => { if (!window.confirm(`Xóa hoặc ẩn gói "${c.title}" khỏi Mặt tiền?`)) return;
+                          onClick={async () => { if (!(await confirmDialogV605(`Xóa hoặc ẩn gói "${c.title}" khỏi Mặt tiền?`))) return;
                             const res = await cmsFetch<{ message?: string }>("delete-course", { courseId: c.id });
                             toast.success(res.message || "Đã xóa gói thành công!"); await refreshAll(); }}
                         >
@@ -711,7 +712,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                         type="button"
                         className="secondary"
                         style={{ fontSize: 12, padding: "5px 9px" }}
-                        onClick={async () => { const nextT = window.prompt("Nhập tên hiển thị sạch đẹp cho đề này:", s.resolvedTitle);
+                        onClick={async () => { const nextT = await promptDialogV605("Nhập tên hiển thị sạch đẹp cho đề này:", s.resolvedTitle);
                           if (nextT === null) return; await cmsFetch("update-slot", { slotItemId: s.slotItemId, titleOverride: nextT.trim() });
                           toast.success("Đã đổi tên hiển thị của đề!"); await refreshAll(); }}
                       >
@@ -730,7 +731,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                         type="button"
                         className="secondary"
                         style={{ fontSize: 12, padding: "5px 9px", color: "#dc2626" }}
-                        onClick={async () => { if (!window.confirm(`Gỡ "${s.resolvedTitle}" ra khỏi gói này? (Đề gốc vẫn còn nguyên trong kho)`)) return;
+                        onClick={async () => { if (!(await confirmDialogV605(`Gỡ "${s.resolvedTitle}" ra khỏi gói này? (Đề gốc vẫn còn nguyên trong kho)`))) return;
                           await cmsFetch("remove-slot", { slotItemId: s.slotItemId }); toast.success("Đã gỡ đề ra khỏi gói!"); await refreshAll(); }}
                       >
                         ✕ Gỡ
@@ -1145,7 +1146,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                     type="button"
                     className="secondary"
                     style={{ color: "#dc2626" }}
-                    onClick={async () => { if (!window.confirm(`Xóa gói Combo "${b.title}"?`)) return; await cmsFetch("delete-bundle", { bundleId: b.id });
+                    onClick={async () => { if (!(await confirmDialogV605(`Xóa gói Combo "${b.title}"?`))) return; await cmsFetch("delete-bundle", { bundleId: b.id });
                       toast.success("Đã xóa gói Combo."); await refreshAll(); }}
                   >
                     Xóa
@@ -1445,7 +1446,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
                         type="button"
                         className="secondary"
                         style={{ fontSize: 11, padding: "2px 8px", color: "#dc2626" }}
-                        onClick={async () => { if (!window.confirm(`Thu hồi quyền gói "${enr.course_title}" của ${enr.student_email}?`)) return;
+                        onClick={async () => { if (!(await confirmDialogV605(`Thu hồi quyền gói "${enr.course_title}" của ${enr.student_email}?`))) return;
                           await cmsFetch("revoke-enrollment", { enrollmentId: enr.enrollment_id }); toast.success("Đã thu hồi quyền truy cập.");
                           await refreshAll(); }}
                       >
@@ -1552,7 +1553,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         </div>) : null}
     </div>); }
 export function useOwnerPendingShowroomOrdersCountV35(enabled = true): number { const [pendingCount, setPendingCount] = useState(0); useEffect(() => {
-    if (!enabled) return; let alive = true; fetch("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" })
+    if (!enabled) return; let alive = true; fetchWithTimeoutV605("/api/docx-shuffle/admin/showroom-orders", { credentials: "include" })
       .then(async (r) => (r.ok ? ((await r.json()) as { pendingCount?: number }) : null)) .then((d) => {
         if (alive && d) setPendingCount(Number(d.pendingCount ?? 0)); }) .catch(() => {}); return () => { alive = false; }; }, [enabled]); return pendingCount;
 }

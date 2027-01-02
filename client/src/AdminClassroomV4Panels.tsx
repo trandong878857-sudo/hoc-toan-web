@@ -1,7 +1,8 @@
+import { confirmDialogV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { AdminFeedbackPanel } from "./StudentFeedbackModal";
 import { useEffect, useMemo, useState } from "react"; import { LessonStudyPlayer } from "./LessonStudyPlayer"; import { MathText } from "./MathText";
 import { toast } from "./Toast"; async function adminV4Fetch(path: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(`/api/docx-shuffle/admin/cms/${path}`, { credentials: "include",
+  const res = await fetchWithTimeoutV605(`/api/docx-shuffle/admin/cms/${path}`, { credentials: "include",
     headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, ...init, }); const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.error) { throw new Error(json?.error || `Lỗi Admin V4 (${res.status})`); }
   return json; }
@@ -98,7 +99,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
       setSaving(false); } }; const handleReorderChapter = async (chapterCode: string, direction: "up" | "down") => { try {
       await adminV4Fetch("v4-reorder-chapter", { method: "POST", body: JSON.stringify({ courseId: selectedCourseId, chapterCode, direction }), });
       await loadTree(selectedCourseId); } catch (err: any) { toast.fromError(err, "Không đổi được thứ tự chương"); } };
-  const handleDeleteChapter = async (ch: any) => { if (!window.confirm(`Xóa Chương "${ch.title}"? (Chỉ xóa được khi chương không còn bài học)`)) return; try {
+  const handleDeleteChapter = async (ch: any) => { if (!(await confirmDialogV605(`Xóa Chương "${ch.title}"? (Chỉ xóa được khi chương không còn bài học)`))) return; try {
       await adminV4Fetch("v4-delete-chapter", { method: "POST", body: JSON.stringify({ courseId: selectedCourseId, chapterCode: ch.chapterCode }), });
       toast.success("Đã xóa Chương!"); await loadTree(selectedCourseId); } catch (err: any) { toast.fromError(err, "Chưa xóa được Chương"); } };
   const handleSaveBlueprint = async (publish: boolean) => { if (!editingBp || saving) return; setSaving(true); try { await adminV4Fetch("v4-upsert-lesson", {
@@ -106,7 +107,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
           ? "Đã kiểm duyệt KNTT (0 cf) & Xuất bản đồng bộ 1–1 ra Phòng học Học sinh!"
           : "Đã lưu bản nháp bài học!",); setEditingBp(null); await loadTree(selectedCourseId); } catch (err: any) {
       toast.fromError(err, "Chặn xuất bản do chưa đạt kiểm duyệt KNTT"); } finally { setSaving(false); } }; const handleDeleteLesson = async (bp: any) => {
-    if (!window.confirm(`Xóa bài học "${bp.title}" khỏi khóa học này?`)) return; try { await adminV4Fetch("v4-delete-lesson", { method: "POST",
+    if (!(await confirmDialogV605(`Xóa bài học "${bp.title}" khỏi khóa học này?`))) return; try { await adminV4Fetch("v4-delete-lesson", { method: "POST",
         body: JSON.stringify({ courseId: selectedCourseId, lessonCode: bp.lessonCode }), }); toast.success("Đã xóa bài học!"); await loadTree(selectedCourseId);
     } catch (err: any) { toast.fromError(err, "Không xóa được bài học"); } };
   const handleReorderLesson = async (lessonCode: string, direction: "up" | "down") => { try { await adminV4Fetch("v4-reorder-lesson", { method: "POST",
@@ -116,7 +117,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
       toast.success("Đã cập nhật Thẻ Sổ tay Công thức chuẩn KNTT!"); setEditingFormula(null); await loadTree(selectedCourseId); } catch (err: any) {
       toast.fromError(err, "Không lưu được thẻ công thức"); } finally { setSaving(false); } };
   const handleDeleteFormulaCard = async (topicCode: string, title: string) => {
-    if (!window.confirm(`Xóa thẻ công thức "${title}" khỏi Sổ tay 48 trang?`)) return; try { await adminV4Fetch("v4-delete-formula", { method: "POST",
+    if (!(await confirmDialogV605(`Xóa thẻ công thức "${title}" khỏi Sổ tay 48 trang?`))) return; try { await adminV4Fetch("v4-delete-formula", { method: "POST",
         body: JSON.stringify({ topicCode }), }); toast.success("Đã xóa thẻ công thức!"); if (editingFormula?.topicCode === topicCode) setEditingFormula(null);
       await loadTree(selectedCourseId); } catch (err: any) { toast.fromError(err, "Không xóa được thẻ công thức"); } }; const openLessonEditor = (bp: any) => {
     setEditingBp({ ...bp, isFreePreview: Boolean(bp.isFreePreview ?? bp.position === 1), sceneTimeline: Array.isArray(bp.sceneTimeline) ? bp.sceneTimeline : [],
@@ -1755,8 +1756,8 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
       toast.success(`Đã mở khóa học #${grantCourseId} cho ${grantEmail.trim()}!`); setGrantEmail(""); setGrantName(""); await loadAll(); } catch (err: any) {
       toast.fromError(err, "Không cấp quyền được"); } finally { setBusyGrant(false); } }; const handleStudentRowAction = async (
     action: "revoke" | "toggle_chuyen_de" | "reset_progress", st: any,) => {
-    if (action === "revoke" && !window.confirm(`Thu hồi quyền truy cập khóa "${st.courseTitle}" của ${st.studentName}?`)) { return; }
-    if (action === "reset_progress" && !window.confirm(`Đặt lại tiến độ bài học khóa "${st.courseTitle}" cho ${st.studentName}?`)) { return; }
+    if (action === "revoke" && !(await confirmDialogV605(`Thu hồi quyền truy cập khóa "${st.courseTitle}" của ${st.studentName}?`))) { return; }
+    if (action === "reset_progress" && !(await confirmDialogV605(`Đặt lại tiến độ bài học khóa "${st.courseTitle}" cho ${st.studentName}?`))) { return; }
     try { await adminV4Fetch("v4-manage-student", { method: "POST", body: JSON.stringify({ action, studentId: st.studentId, courseId: st.courseId,
           includeChuyenDe: action === "toggle_chuyen_de" ? !st.includeChuyenDe : undefined, }), }); toast.success("Đã cập nhật trạng thái học viên!");
       await loadAll(); } catch (err: any) { toast.fromError(err, "Không cập nhật được học viên"); } };

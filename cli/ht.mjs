@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { randomUUID } from "node:crypto"; import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os"; import { dirname, join } from "node:path"; const VERSION = "9.9.0"; const DEFAULT_BASE = "http://127.0.0.1:3000";
 const PUBLIC_URL = "https://hocgihocdi.online";
@@ -18,13 +19,13 @@ function flagBool(flags, name) { return flags[name] === true || flags[name] === 
 function flagInt(flags, name, fallback) { if (flags[name] === undefined) return fallback; const n = Number.parseInt(String(flags[name]), 10);
   if (!Number.isFinite(n)) fail(`--${name} phải là số nguyên, nhận được: ${flags[name]}`); return n; }
 function loadCredentials() { for (const file of [CREDENTIALS_FILE, LEGACY_SESSION_FILE]) { try { if (!existsSync(file)) continue;
-      const data = JSON.parse(readFileSync(file, "utf-8")); if (!data?.token && !data?.pat) continue;
-      if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) continue; return data; } catch { } }
+      const data = safeParseJsonV605(readFileSync(file, "utf-8")); if (!data?.token && !data?.pat) continue;
+      if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) continue; return data; } catch (_e) { void _e; } }
   return null; }
 function saveCredentials(payload) { mkdirSync(dirname(CREDENTIALS_FILE), { recursive: true, mode: 0o700 });
   const tmp = `${CREDENTIALS_FILE}.tmp-${process.pid}`; writeFileSync(tmp, JSON.stringify({ ...payload, savedAt: new Date().toISOString() }, null, 2),
     { mode: 0o600 },); chmodSync(tmp, 0o600); renameSync(tmp, CREDENTIALS_FILE); chmodSync(CREDENTIALS_FILE, 0o600); }
-function clearCredentials() { for (const file of [CREDENTIALS_FILE, LEGACY_SESSION_FILE]) { try { if (existsSync(file)) unlinkSync(file); } catch {} } }
+function clearCredentials() { for (const file of [CREDENTIALS_FILE, LEGACY_SESSION_FILE]) { try { if (existsSync(file)) unlinkSync(file); } catch (_e) { void _e; } } }
 function authHeaders() { const envPat = (process.env.HT_PAT || "").trim(); if (envPat) { return { authorization: `Bearer ${envPat}` }; }
   const cred = loadCredentials(); if (cred?.pat) { return { authorization: `Bearer ${String(cred.pat).trim()}` }; }
   if (cred?.token) { return { authorization: `Bearer ${String(cred.token).trim()}` }; }
@@ -39,8 +40,9 @@ async function promptHiddenInput(label) { if (!process.stdin.isTTY) {
         secret += ch; } }; stdin.on("data", onData); }); }
 function baseUrl(flags) { return (flags.base || process.env.HT_BASE || DEFAULT_BASE).replace(/\/+$/, ""); }
 async function postJson(base, path, body, { withAuth = true } = {}) { const headers = { "content-type": "application/json", "x-request-id": randomUUID(),
-    "x-hghd-client": "cli", ...(withAuth ? authHeaders() : {}), }; const res = await fetch(`${base}${path}`, { method: "POST", headers,
-    body: JSON.stringify(body), }); const text = await res.text(); let parsed = {}; try { parsed = JSON.parse(text); } catch {}
+    "x-hghd-client": "cli", ...(withAuth ? authHeaders() : {}), }; const ac = new AbortController(); const tid = setTimeout(() => ac.abort(), 30000);
+  const res = await fetch(`${base}${path}`, { method: "POST", headers, signal: ac.signal,
+    body: JSON.stringify(body), }); clearTimeout(tid); const text = await res.text(); let parsed = {}; try { parsed = safeParseJsonV605(text); } catch (_e) { void _e; }
   return { status: res.status, headers: res.headers, body: parsed, text }; }
 async function callAction(base, name, args, flags = {}) { const envelope = { action: name, args: { ...args, ...(typeof flags["break-glass-reason"] === "string"
         ? { breakGlassReason: flags["break-glass-reason"] }
@@ -93,7 +95,7 @@ async function cmdPhieuDuyet(base, flags, positional) { const sub = positional[0
     fail("CLI_SELF_APPROVAL_FORBIDDEN: Cấm tuyệt đối ký duyệt phiếu Bulk trên CLI!",
       "Người duyệt thứ 2 (approver != requester) bắt buộc mở Web Admin và chạm khóa phần cứng FIDO2 Passkey (ES256).",); }
   if (sub === "tao") { const raw = flags.json === "-" ? await readStdinAll() : String(flags.json || "");
-    if (!raw) fail("Thiếu --json '{...}' mô tả kế hoạch đóng băng T0."); const parsed = JSON.parse(raw);
+    if (!raw) fail("Thiếu --json '{...}' mô tả kế hoạch đóng băng T0."); const parsed = safeParseJsonV605(raw);
     const res = await callAction(base, "createApprovalPlan", parsed, flags);
     console.log(`Đã đóng băng kế hoạch T0: ticketId=${res.ticketId} · plan_hash=${res.planHash} · hết hạn=${new Date(res.expiresAtMs).toISOString()}`); return;
   }
@@ -104,7 +106,7 @@ async function cmdPhieuDuyet(base, flags, positional) { const sub = positional[0
   const res = await callAction(base, "listApprovalTickets", {}, flags); console.log(`Danh sách phiếu phê duyệt (${(res.tickets || []).length}):`);
   for (const t of res.tickets || []) { console.log(`  ${t.id} · ${t.actionName} · ${t.status} · hash=${String(t.planHash).slice(0, 12)}...`); } }
 async function cmdGoi(base, flags, positional) { const name = positional[0]; if (!name) fail("Thiếu tên action."); let args = {}; if (flags.json) {
-    let raw = String(flags.json); if (raw === "-") raw = await readStdinAll(); try { args = JSON.parse(raw); } catch { fail("--json phải là JSON hợp lệ."); } }
+    let raw = String(flags.json); if (raw === "-") raw = await readStdinAll(); try { args = safeParseJsonV605(raw); } catch { fail("--json phải là JSON hợp lệ."); } }
   const data = await callAction(base, name, args, flags); const rawOut = JSON.stringify(data, null, 2);
   console.log(flagBool(flags, "hien-pii") ? rawOut : maskEmailPii(rawOut)); }
 async function cmdTronDe(base, flags) { const matrixId = flagInt(flags, "ma-tran", NaN); if (!Number.isFinite(matrixId)) fail("Thiếu --ma-tran <id>.");

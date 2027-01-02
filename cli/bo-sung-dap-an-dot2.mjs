@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { spawn } from "node:child_process"; import { readFileSync, readdirSync } from "node:fs"; import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url"; const HT = fileURLToPath(new URL("./ht.mjs", import.meta.url)); const NODE = process.execPath;
 function runHt(args, stdinText) { return new Promise((resolvePromise, reject) => {
@@ -5,7 +6,7 @@ function runHt(args, stdinText) { return new Promise((resolvePromise, reject) =>
     child.stdout.on("data", (c) => { stdout += c; }); child.stderr.setEncoding("utf8"); child.stderr.on("data", (c) => { stderr += c; });
     child.on("error", reject); child.on("close", (code) => {
       if (code !== 0) { reject(new Error((stderr || stdout || `ht thoát mã ${code}`).trim().split("\n").slice(-3).join(" "))); return; }
-      try { resolvePromise(JSON.parse(stdout)); } catch { reject(new Error("Kết quả từ ht không phải JSON: " + stdout.slice(0, 200))); } });
+      try { resolvePromise(safeParseJsonV605(stdout)); } catch { reject(new Error("Kết quả từ ht không phải JSON: " + stdout.slice(0, 200))); } });
     if (stdinText !== undefined) child.stdin.end(stdinText); else child.stdin.end(); }); }
 function titleFromFile(file) { const name = basename(file).replace(/\.tex$/i, "");
   const words = name.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim().split(" ");

@@ -1,3 +1,4 @@
+import { confirmDialogV605, safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api"; import { openCasioDrawer, sendCasioHighlight, useCasioEnabled, type CasioModel } from "./CasioDrawer";
 import { MathText } from "./MathText"; import { ShareFrameButton } from "./ShareFrameButton"; import { openStudentPlusModal } from "./StudentPlusModal";
@@ -25,14 +26,14 @@ export type CasioCalculators = Record<CasioCalculatorId, CasioCalculatorEntry | 
 const CASIO_CALCULATOR_DISPLAY_NAMES: Record<CasioCalculatorId, string> = { fx580vnx: "Casio fx-580VN X", fx880btg: "Casio fx-880BTG",
   vinacal680ex_plus: "Vinacal 680EX Plus", }; export function parseCasioCalculators(calculatorsJson?: string | null): CasioCalculators {
   const calculators: CasioCalculators = { fx580vnx: null, fx880btg: null, vinacal680ex_plus: null, }; if (!calculatorsJson) return calculators; try {
-    const parsed: unknown = JSON.parse(calculatorsJson); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return calculators;
+    const parsed: unknown = safeParseJsonV605(calculatorsJson); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return calculators;
     const record = parsed as Record<string, unknown>; for (const calculatorId of CASIO_CALCULATOR_IDS) { const raw = record[calculatorId];
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue; const entry = raw as Record<string, unknown>; calculators[calculatorId] = {
         calculatorId, displayName: typeof entry.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim()
             : CASIO_CALCULATOR_DISPLAY_NAMES[calculatorId], keys: Array.isArray(entry.keys)
           ? entry.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
           : [], stepsTex: typeof entry.stepsTex === "string" ? entry.stepsTex : "", videoUrl:
-          typeof entry.videoUrl === "string" && entry.videoUrl.trim() ? entry.videoUrl.trim() : null, }; } } catch { }
+          typeof entry.videoUrl === "string" && entry.videoUrl.trim() ? entry.videoUrl.trim() : null, }; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return calculators; }
 export function buildCasioCalculators(skill: Pick<
     CasioSkillItem, "calculatorsJson" | "steps580Tex" | "steps880Tex" | "keys580" | "keys880" | "videoUrl"
@@ -374,11 +375,10 @@ export function CasioSkillReferenceStrip({ skillCodes, compact = false, }: { ski
                         type="button"
                         role="tab"
                         aria-selected={false}
-                        aria-disabled="true"
-                        disabled
-                        title="Vinacal 680EX Plus — sắp có"
+                        title="Vinacal 680EX Plus dùng chung dãy phím MENU tương thích với Casio fx-580VN X"
+                        onClick={() => setModel("580")}
                       >
-                        Vinacal · Sắp có
+                        Vinacal 680EX+
                       </button>
                     </div>
                   </div>
@@ -1102,8 +1102,7 @@ export function CasioSkillsManagerPanel({ teacherToken, prefillQuestion, onClear
                         className="text-button danger"
                         disabled={deleteMut.isPending}
                         onClick={() => {
-                          if (window.confirm(`Xóa bài tập nền "${skill.title}"? Các câu hỏi trong ngân hàng sẽ giữ nguyên nội dung, chỉ ngừng hiển thị tham chiếu mã này.`)) {
-                            deleteMut.mutate(skill.id); } }}
+                          void confirmDialogV605(`Xóa bài tập nền "${skill.title}"? Các câu hỏi trong ngân hàng sẽ giữ nguyên nội dung, chỉ ngừng hiển thị tham chiếu mã này.`).then((ok) => { if (ok) deleteMut.mutate(skill.id); }); }}
                       >
                         Xóa
                       </button>

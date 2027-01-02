@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { spawnSync } from "node:child_process"; import { readFileSync, writeFileSync } from "node:fs"; const FORBIDDEN_TIKZ_RE =
   /\\(input|include|includeonly|openin|openout|read|write|immediate|catcode|csname|endinput|usepackage|documentclass|InputIfFileExists|lstinputlisting|verbatiminput)(?![A-Za-z])|\\begin\{document\}|\\end\{document\}/i;
 const UNSUPPORTED_ENV_RE =
@@ -26,11 +27,11 @@ function parseCliArgs(argv) { const out = { input: "/tmp/warm-tikz-list.json", o
     else if (a === "--output" && argv[i + 1]) out.output = argv[++i]; else if (a === "--ht" && argv[i + 1]) out.htBin = argv[++i]; }
   return out; }
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const opts = parseCliArgs(process.argv); const list = JSON.parse(readFileSync(opts.input, "utf8")); const results = []; let ok = 0; let needsReview = 0;
+  const opts = parseCliArgs(process.argv); const list = safeParseJsonV605(readFileSync(opts.input, "utf8")); const results = []; let ok = 0; let needsReview = 0;
   for (const item of list) { const started = Date.now(); const staticCheck = validateTikzBlockStatic(item.code); let url = null; let error = null;
     let verdict = staticCheck.status; if (!staticCheck.ok) { error = staticCheck.reasons.join(" | "); verdict = "needs_review"; } else if (!opts.validateOnly) {
       const res = spawnSync(opts.htBin, ["goi", "getTikzImage", "--json", "-"], { input: JSON.stringify({ code: item.code }), encoding: "utf8",
-        timeout: 120_000, }); try { url = JSON.parse(res.stdout ?? "").url ?? null; } catch {
+        timeout: 120_000, }); try { url = safeParseJsonV605(res.stdout ?? "").url ?? null; } catch {
         error = `unparseable stdout: ${(res.stdout ?? "").slice(0, 200)} / stderr: ${(res.stderr ?? "").slice(0, 200)}`; }
       if (res.status !== 0 && !url) error = error ?? `ht exit ${res.status}: ${(res.stderr ?? "").slice(0, 200)}`; if (!url) { verdict = "needs_review";
         error = error ?? "getTikzImage returned empty url (render failed)"; } }

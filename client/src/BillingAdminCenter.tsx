@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useState, type ReactNode } from "react"; import { MathText } from "./MathText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api, getTeacherToken, type StudentPlusPackageItem } from "./api";
 import { formatActionError, toast } from "./Toast"; import { ShowroomAdminTab } from "./StorefrontShowcase";
@@ -40,7 +41,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
   courseOrdersCount: number; }) { const queryClient = useQueryClient(); const [tab, setTab] = useState<BillingTab>(() => { try {
       const requested = sessionStorage.getItem("ht-billing-initial-tab"); if (requested) { sessionStorage.removeItem("ht-billing-initial-tab");
         if (isValidBillingTab(requested)) return requested; }
-      const qTab = new URLSearchParams(window.location.search).get("billingTab"); if (isValidBillingTab(qTab)) return qTab; } catch {}
+      const qTab = new URLSearchParams(window.location.search).get("billingTab"); if (isValidBillingTab(qTab)) return qTab; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return "course_orders"; }); useEffect(() => { const onOpenBillingTab = (ev: Event) => { const next = (ev as CustomEvent<string>).detail;
       if (isValidBillingTab(next)) setTab(next); }; window.addEventListener("ht-open-billing-tab", onOpenBillingTab);
     return () => window.removeEventListener("ht-open-billing-tab", onOpenBillingTab); }, []);
@@ -115,7 +116,7 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
   const plusOverview = useQuery({ queryKey: ["student-plus-admin-overview"], queryFn: () => api.getStudentPlusAdminOverview({}), retry: false, });
   // 2) Dữ liệu chung Trộn đề + SePay PG + Nhật ký Webhook (đồng bộ 1 nguồn duy nhất với DocxShufflePanel)
   const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => {
-      const r = await fetch("/api/docx-shuffle/admin/overview", { headers: shuffleAuthHeaders() });
+      const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/overview", { headers: shuffleAuthHeaders() });
       if (!r.ok) throw new Error(`Không tải được cấu hình quản trị (${r.status})`); return (await r.json()) as ShuffleAdminOverviewData; }, retry: false, });
   // ---- Form state Tab 1: Học sinh Plus ----
   const [plusBillingEnabled, setPlusBillingEnabled] = useState(true); const [plusAutoFreeEnrolled, setPlusAutoFreeEnrolled] = useState(true);
@@ -168,18 +169,18 @@ export function BillingAdminCenter({ courseOrdersNode, bankSettingsNode, courseO
     setShFreeMaxVer(Number(d.settings.freeMaxVersions ?? 4)); setShPaidMaxVer(Number(d.settings.paidMaxVersions ?? 50));
     setShPackages((d.settings.packages ?? []).map((p) => ({ ...p }))); if (d.sepayPg) { setPgEnv("production"); setPgMerchantId(d.sepayPg.merchantId); }
     setShLoaded(true); }, [shuffleOverview.data, shLoaded]); const saveShuffleSettings = useMutation({ mutationFn: async (payload: Record<string, unknown>) => {
-      const r = await fetch("/api/docx-shuffle/admin/settings", { method: "POST", headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
+      const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/settings", { method: "POST", headers: { "content-type": "application/json", ...shuffleAuthHeaders() },
         body: JSON.stringify(payload), }); const json = await r.json().catch(() => ({})); if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`);
       return json; }, onSuccess: async () => { setPgSecretKey(""); await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
       toast.success("Đã lưu cấu hình", "Đồng bộ tức thì giữa trang Admin và Máy trộn đề."); }, onError: (err) => toast.fromError(err, "Chưa lưu được cấu hình"),
-  }); const grantShuffleCredits = useMutation({ mutationFn: async () => { const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST",
+  }); const grantShuffleCredits = useMutation({ mutationFn: async () => { const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/grant-credits", { method: "POST",
         headers: { "content-type": "application/json", ...shuffleAuthHeaders() }, body: JSON.stringify({ email: grantTeacherEmail.trim(),
           delta: Math.round(Number(grantTeacherDelta) || 0), }), }); const json = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`); return json as { email: string; credits: number }; }, onSuccess: async (res) => {
       setGrantTeacherEmail(""); await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });
       toast.success("Đã điều chỉnh lượt trộn", `${res.email} hiện còn ${res.credits} lượt.`); },
     onError: (err) => toast.fromError(err, "Chưa cập nhật được lượt giáo viên"), }); const markShufflePaid = useMutation({
-    mutationFn: async (orderCode: string) => { const r = await fetch("/api/docx-shuffle/admin/mark-paid", { method: "POST",
+    mutationFn: async (orderCode: string) => { const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/mark-paid", { method: "POST",
         headers: { "content-type": "application/json", ...shuffleAuthHeaders() }, body: JSON.stringify({ orderCode }), });
       const json = await r.json().catch(() => ({})); if (!r.ok) throw new Error(json?.error || `Lỗi (${r.status})`); return json; }, onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] });

@@ -1,3 +1,4 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { spawn } from "node:child_process"; import { fileURLToPath } from "node:url"; const HT = fileURLToPath(new URL("./ht.mjs", import.meta.url));
 const NODE = process.execPath; const DRY = process.argv.includes("--dry-run");
 const MATH = ["TOÁN", "MATH", "LOGIC", "PHÂN TÍCH SỐ LIỆU", "ĐỊNH LƯỢNG", "ĐẠI SỐ", "HÌNH HỌC", "GIẢI TÍCH", "XÁC SUẤT", "THỐNG KÊ"];
@@ -11,7 +12,7 @@ function runHt(args, stdinText) { return new Promise((resolvePromise, reject) =>
     child.stdout.on("data", (c) => { stdout += c; }); child.stderr.setEncoding("utf8"); child.stderr.on("data", (c) => { stderr += c; });
     child.on("error", reject); child.on("close", (code) => { if (code !== 0) {
         reject(new Error((stderr || stdout || `ht thoát mã ${code}`).trim().split("\n").slice(-3).join(" "))); return; }
-      try { resolvePromise(JSON.parse(stdout)); } catch { reject(new Error("Kết quả từ ht không phải JSON: " + stdout.slice(0, 200))); } });
+      try { resolvePromise(safeParseJsonV605(stdout)); } catch { reject(new Error("Kết quả từ ht không phải JSON: " + stdout.slice(0, 200))); } });
     if (stdinText !== undefined) child.stdin.end(stdinText); else child.stdin.end(); }); }
 const GRADE = "Ôn thi ĐGNL"; const LESSON_MATH = "Toán học"; const LESSON_LOGIC = "Logic, phân tích số liệu";
 const lib = await runHt(["goi", "listExamLibrary", "--json", "-"], "{}"); const exams = (lib.exams ?? []).filter((e) => e.examType === "ĐGNL");

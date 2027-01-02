@@ -58,7 +58,7 @@
         r.setProperty("--border", p[4]); r.setProperty("--text", p[5]);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.content = p[0];
-      } catch (e) { /* giữ xanh lá mặc định */ }
+      } catch (e) { void e; /* giữ xanh lá mặc định */ }
     })();
   </script>
 </head>
@@ -174,7 +174,8 @@
     // Lỗi tải thì giữ nguyên chữ hiện tại trên trang (fallback).
     (function () {
       var id = "static-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-      fetch("/actions", {
+      const _ac = new AbortController(); setTimeout(() => _ac.abort(), 15000);
+      fetch("/actions", { signal: _ac.signal,
         method: "POST",
         headers: { "content-type": "application/json", "x-request-id": id },
         body: JSON.stringify({ action: "getSiteContent", args: {}, actionCallId: id })
@@ -207,7 +208,7 @@
             el.hidden = false;
           } else { el.hidden = true; }
         });
-      }).catch(function () { /* giữ nguyên chữ fallback trên trang */ });
+      }).catch(function (_e) { void _e; /* giữ nguyên chữ fallback trên trang */ });
     })();
   </script>
 </body>

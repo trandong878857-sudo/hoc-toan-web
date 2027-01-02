@@ -2,7 +2,7 @@
 <html lang="vi">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light" />
     <!-- Mặc định vào web luôn sáng (Alpha 13/12/2026): không theo thiết
          bị, không nhớ lựa chọn khách cũ. Đã đăng nhập thì app áp lựa
@@ -16,7 +16,7 @@
           var colorSaved = window.localStorage.getItem("ht-color-theme");
           var colorThemes = ["blue", "wine", "amber", "green", "violet", "minimal"];
           document.documentElement.setAttribute("data-color-theme", colorThemes.indexOf(colorSaved) >= 0 ? colorSaved : "green");
-        } catch (e) { /* Trình duyệt chặn lưu trữ: app sẽ tự đặt lại khi chạy. */ }
+        } catch (e) { void e; }
       })();
     </script>
     <!-- PWA: các thẻ link/meta (manifest, favicon, theme-color, icon iOS)

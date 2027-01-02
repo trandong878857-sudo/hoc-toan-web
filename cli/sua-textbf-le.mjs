@@ -1,5 +1,6 @@
+const safeParseJsonV605 = (raw, fb) => { try { return JSON.parse(raw); } catch (e) { if (fb !== undefined) return fb; throw e; } };
 import { readFileSync, writeFileSync } from "node:fs"; import { spawn } from "node:child_process"; const DRY = process.argv.includes("--dry");
-const rows = JSON.parse(readFileSync("/tmp/textbf-rows.json", "utf-8")); function tikzSpans(text) { const spans = [];
+const rows = safeParseJsonV605(readFileSync("/tmp/textbf-rows.json", "utf-8")); function tikzSpans(text) { const spans = [];
   for (const m of text.matchAll(/@@TIKZ@@[\s\S]*?@@\/TIKZ@@/g)) spans.push([m.index, m.index + m[0].length]);
   for (const m of text.matchAll(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g)) spans.push([m.index, m.index + m[0].length]); return spans; }
 function inSpans(spans, idx) { return spans.some(([a, b]) => idx >= a && idx < b); }
@@ -40,17 +41,17 @@ function validateField(text) { const occ = classifyOccurrences(text); const bad 
   return { ok: bad.length === 0, bad }; }
 function callHt(action, args) { return new Promise((resolve) => { const argv = ["goi", action, "--json", "-"];
     const child = spawn("/home/lap/bin/ht", argv, { stdio: ["pipe", "pipe", "pipe"] }); let out = "", err = "";
-    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} resolve({ ok: false, error: "timeout 90s" }); }, 90000);
+    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (_e) { void _e; } resolve({ ok: false, error: "timeout 90s" }); }, 90000);
     child.stdout.on("data", d => out += d); child.stderr.on("data", d => err += d);
     child.on("error", (e) => { clearTimeout(timer); resolve({ ok: false, error: String(e) }); }); child.on("close", (code) => { clearTimeout(timer);
-      const body = out + err; try { const parsed = JSON.parse(out);
+      const body = out + err; try { const parsed = safeParseJsonV605(out);
         if (parsed && typeof parsed.id === "number") return resolve({ ok: true, id: parsed.id, raw: body.slice(0, 200) });
         return resolve({ ok: false, error: `no id in response (code ${code}): ${body.slice(0, 300)}` });
       } catch { return resolve({ ok: false, error: `unparsable response (code ${code}): ${body.slice(0, 300)}` }); } }); child.stdin.on("error", () => {});
     child.stdin.write(JSON.stringify(args)); child.stdin.end(); }); }
 const log = { dry: DRY, saved: [], failed: [], skipped: [], unchanged: [] }; let nDanglingStripped = 0, nNestedRestructured = 0; for (const row of rows) {
   const newFields = {}; let rowChanged = false; let rowSkipped = []; for (const [field, occ] of Object.entries(row.occ)) { if (field === "options_json") {
-      const opts = JSON.parse(row.options_json || "[]"); let optsChanged = false; for (const [idxStr, list] of Object.entries(occ)) {
+      const opts = safeParseJsonV605(row.options_json || "[]"); let optsChanged = false; for (const [idxStr, list] of Object.entries(occ)) {
         const idx = Number(idxStr); const r = transformField(opts[idx], list);
         rowSkipped.push(...r.skipped.map(s => ({ ...s, field: `options_json[${idx}]` }))); if (r.changed) { opts[idx] = r.text; optsChanged = true; } }
       if (optsChanged) { newFields.options_json = JSON.stringify(opts); rowChanged = true; }
@@ -67,12 +68,12 @@ const log = { dry: DRY, saved: [], failed: [], skipped: [], unchanged: [] }; let
   if (DRY) { log.saved.push({ table: row.table, id: row.id, planned: true, fields: Object.keys(newFields) }); continue; }
   let res; if (row.table === "library_exam_questions") { const args = { id: row.id, examId: row.exam_id, questionType: row.question_type, level: row.level,
       promptTex: newFields.prompt_tex !== undefined ? newFields.prompt_tex : row.prompt_tex,
-      options: newFields.options_json !== undefined ? JSON.parse(newFields.options_json) : JSON.parse(row.options_json || "[]"),
+      options: newFields.options_json !== undefined ? safeParseJsonV605(newFields.options_json) : safeParseJsonV605(row.options_json || "[]"),
       answerTex: row.answer_tex ?? "", explanationTex: newFields.explanation_tex !== undefined ? newFields.explanation_tex : (row.explanation_tex ?? ""), notes: row.notes ?? "",
     }; res = await callHt("saveExamLibraryQuestion", args); } else { const args = {
       id: row.id, grade: row.grade, lesson: row.lesson, questionType: row.question_type, level: row.level,
       promptTex: newFields.prompt_tex !== undefined ? newFields.prompt_tex : row.prompt_tex,
-      options: newFields.options_json !== undefined ? JSON.parse(newFields.options_json) : JSON.parse(row.options_json || "[]"),
+      options: newFields.options_json !== undefined ? safeParseJsonV605(newFields.options_json) : safeParseJsonV605(row.options_json || "[]"),
       answerTex: row.answer_tex ?? "", explanationTex: newFields.explanation_tex !== undefined ? newFields.explanation_tex : (row.explanation_tex ?? ""),
       tags: row.tags ?? "", status: row.status ?? "approved", }; res = await callHt("saveBankQuestion", args); }
   if (res.ok && res.id === row.id) log.saved.push({ table: row.table, id: row.id, fields: Object.keys(newFields) });

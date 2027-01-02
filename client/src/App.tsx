@@ -1,3 +1,4 @@
+import { confirmDialogV605, fetchWithTimeoutV605, recordHandledCatchV605, safeParseJsonV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { Component, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ErrorInfo, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fileToBase64, SafeAreaTopScrim } from "./standalone/client-shim";
@@ -98,7 +99,7 @@ class FocusModeErrorBoundaryInnerV5 extends Component<
   { onExit?: () => void; children: ReactNode }, { caughtError: Error | null }
 > { override state: { caughtError: Error | null } = { caughtError: null }; static getDerivedStateFromError(error: Error): { caughtError: Error } {
     return { caughtError: error }; }
-  override componentDidCatch(error: Error, info: ErrorInfo): void { try { console.error("[FocusModeErrorBoundaryV5]", error, info?.componentStack); } catch {} }
+  override componentDidCatch(error: Error, info: ErrorInfo): void { try { console.error("[FocusModeErrorBoundaryV5]", error, info?.componentStack); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   override render(): ReactNode { if (this.state.caughtError) { return (<div
           role="alert"
           style={{ maxWidth: 640, margin: "24px auto", padding: "20px 22px", borderRadius: 16, background: "#ffffff", border: "1.5px solid #cbd5e1",
@@ -190,7 +191,7 @@ const sectionForPath = (pathname: string): TeacherSection | null => { try { cons
     else if (section === "bank-lessons" || tab === "lessons") target = "/danh-muc-bai-hoc";
     const current = window.history.state as { section?: unknown; bankTab?: unknown } | null;
     if (window.location.pathname === target && current?.section === section && (tab ? current?.bankTab === tab : true)) return;
-    window.history.pushState({ section, ...(tab ? { bankTab: tab } : {}) }, "", target); } catch {   } };
+    window.history.pushState({ section, ...(tab ? { bankTab: tab } : {}) }, "", target); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
 const money = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 });
 function collectDeviceInfo(): { deviceType: "phone" | "tablet" | "computer" | "unknown"; deviceLabel: string; userAgent: string; timezone: string; locationHint: string } {
   const ua = navigator.userAgent || ""; const lower = ua.toLocaleLowerCase("vi");
@@ -391,7 +392,7 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
     if (!headerStudentProfile.isError || !storedStudentSession) return; const err = headerStudentProfile.error as { status?: number; message?: string } | null;
     const msg = String(err?.message ?? err ?? "").toLocaleLowerCase("vi"); const isUnauthorized = err?.status === 401 || msg.includes("hết hạn") ||
       msg.includes("bị thu hồi") || msg.includes("không tìm thấy hồ sơ học sinh") || msg.includes("401"); if (!isUnauthorized) return; try {
-      window.localStorage.removeItem("ht-student-session"); window.dispatchEvent(new CustomEvent("ht-student-session-cleared")); } catch {   }
+      window.localStorage.removeItem("ht-student-session"); window.dispatchEvent(new CustomEvent("ht-student-session-cleared")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }, [headerStudentProfile.isError, headerStudentProfile.error, storedStudentSession]);
   const showStudentSessionBar = hasActiveStudentSession && !headerStudentProfile.isError;
   const studentDisplayName = headerStudentProfile.data?.student?.name?.trim() || "Học sinh"; const casioVisible = useCasioEnabled();
@@ -403,18 +404,18 @@ function PublicHeader({ onLogin, onHome, onLibrary, onCourses, onShuffle, onCasi
   const goStudentPortal = () => { if (onGoStudentPortal) { onGoStudentPortal(); return; }
     navigateSpaPath("/hoc/hom-nay"); }; const doStudentLogout = () => { if (onStudentLogout) { onStudentLogout(); return; }
     if (storedStudentSession) { void api.studentLogout({ sessionToken: storedStudentSession }).catch(() => undefined); }
-    try { window.localStorage.removeItem("ht-student-session"); window.localStorage.removeItem("ht-student-code"); } catch {   }
+    try { window.localStorage.removeItem("ht-student-session"); window.localStorage.removeItem("ht-student-code"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     window.location.assign("/"); }; const chooseAuth = (intent: AuthIntent) => { setAuthMenuOpen(false); if (onLogin) { onLogin(intent); return; }
     navigateSpaPath(intent === "register" ? "/?auth=register" : "/?auth=login"); }; const goHome = () => { if (onHome) { onHome(); return; }
     navigateSpaPath("/"); }; const goCourses = () => { if (onCourses) { onCourses(); return; }
-    navigateSpaPath("/?courses=1"); }; const goLibrary = () => { if (onLibrary?.()) return; navigateSpaPath("/?library=1"); }; const goCasioLab = () => {
+    navigateSpaPath("/bang-gia"); }; const goLibrary = () => { if (onLibrary?.()) return; navigateSpaPath("/?library=1"); }; const goCasioLab = () => {
     if (onCasioLab) { onCasioLab(); return; }
     navigateSpaPath("/luyen-bam-may"); }; const showNav = (key: SiteBlockKey) => editable || siteBlockInfo(blocks, key).visible; const goShuffle = () => { try {
-      window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch {}
+      window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (hasActiveStaffSession) { try { window.sessionStorage.removeItem("ht-post-auth-redirect");
         window.history.pushState({ section: "docx-shuffle" }, "", "/tron-de"); window.dispatchEvent(new PopStateEvent("popstate")); window.scrollTo({ top: 0 });
         return; } catch { window.location.assign("/tron-de"); return; } }
-    try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {}
+    try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (onShuffle) { onShuffle(); } else { window.location.assign("/?teacher-register=1"); } }; return (<header className="public-header public-header-v38">
       <div className="ph-top-row-v38">
         <button type="button" className="public-brand" onClick={goHome} aria-label="Học Gì Học Đi, về trang chính">
@@ -515,7 +516,7 @@ const SITE_NEWS_STATUS_LABELS: Record<string, string> = { pending: "Chờ duyệ
           <button
             type="button"
             className="text-button muted"
-            onClick={() => { if (window.confirm("Khôi phục 5 kỳ thi mặc định năm 2027?")) { setCards(DEFAULT_DYNAMIC_EXAM_CARDS); } }}
+            onClick={() => { void confirmDialogV605("Khôi phục 5 kỳ thi mặc định năm 2027?").then((ok) => { if (ok) setCards(DEFAULT_DYNAMIC_EXAM_CARDS); }); }}
           >
             Khôi phục mặc định 2027
           </button>
@@ -720,7 +721,7 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) { const queryClien
       {item.status !== "approved" ? <button type="button" className="primary" disabled={saveNews.isPending || missingSource} title={missingSource ? "Chưa duyệt được: tin công khai bắt buộc có nguồn và link nguồn chính thức (http/https). Bấm Sửa để bổ sung nguồn, kiểm chứng rồi duyệt." : undefined} onClick={() => saveNews.mutate({ id: item.id, title: item.title, body: item.body, source: item.source, sourceUrl: item.sourceUrl, status: "approved" })}>Duyệt đăng</button> : null}
       {item.status !== "approved" && missingSource ? <small className="error">Chưa duyệt đăng được: thiếu nguồn hoặc link nguồn chính thức (http/https) — bấm Sửa để bổ sung và kiểm chứng nguồn trước khi duyệt.</small> : null}
       <button type="button" className="secondary" onClick={() => setNewsForm({ id: item.id, title: item.title, body: item.body, source: item.source, sourceUrl: item.sourceUrl, status: item.status })}>Sửa</button>
-      <button type="button" className="text-button muted" disabled={deleteNews.isPending} onClick={() => { if (window.confirm(`Xóa tin “${item.title}”?`)) deleteNews.mutate(item.id); }}>Xóa</button>
+      <button type="button" className="text-button muted" disabled={deleteNews.isPending} onClick={() => { void confirmDialogV605(`Xóa tin “${item.title}”?`).then((ok) => { if (ok) deleteNews.mutate(item.id); }); }}>Xóa</button>
     </div>
   </article>; }; return <section className="site-admin-panel" aria-label="Quản trị mặt tiền">
     <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
@@ -747,7 +748,7 @@ function SiteAdminPanel({ blocks }: { blocks?: SiteBlock[] }) { const queryClien
               checked={info.visible}
               disabled={saveBlock.isPending}
               onChange={(e) => { const nextVisible = e.target.checked; if (!nextVisible && info.visible) {
-                  if (!window.confirm(`Xác nhận ẩn khối công khai “${SITE_BLOCK_LABELS[key]}” khỏi Mặt tiền?`)) return; }
+                  void confirmDialogV605(`Xác nhận ẩn khối công khai “${SITE_BLOCK_LABELS[key]}” khỏi Mặt tiền?`).then((ok) => { if (ok) saveBlock.mutate({ key, value: info.value, visible: nextVisible }); }); return; }
                 saveBlock.mutate({ key, value: info.value, visible: nextVisible }); }}
             />
             <span><b>{SITE_BLOCK_LABELS[key]}</b><small>{info.value.trim() ? info.value.trim().slice(0, 120) : "(trống)"}</small></span>
@@ -903,7 +904,7 @@ export function ActivationCodesPanel({ course }: { course: CourseSummary }) { co
   const codes = useQuery({ queryKey: ["activation-codes", course.id], queryFn: () => api.listActivationCodes({ courseId: course.id }) });
   const [count, setCount] = useState("5"); const [freshCodes, setFreshCodes] = useState<string[]>([]); const [copiedCode, setCopiedCode] = useState("");
   const copyCodeText = async (text: string, key: string) => { if (!text) return;
-    try { await navigator.clipboard.writeText(text); setCopiedCode(key); setTimeout(() => setCopiedCode(""), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(text); setCopiedCode(key); scheduleManagedTimeoutV605(() => setCopiedCode(""), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay."); }; const create = useMutation({
     mutationFn: () => api.createActivationCodes({ courseId: course.id, count: Number(count || 1) }),
     onSuccess: async (result) => { setFreshCodes(result.codes); await queryClient.invalidateQueries({ queryKey: ["activation-codes", course.id] }); await queryClient.invalidateQueries({ queryKey: ["teacher-work-log"] }); toast.success(`Đã tạo ${result.codes.length} mã kích hoạt`, "Chép các mã vừa tạo bên dưới gửi cho người mua — mã chỉ mở đúng khóa này."); },
@@ -937,9 +938,9 @@ const OTHER_OPTION_VALUE = "__other__"; function RegistrationLinkPanel({ course 
   const enabled = Boolean(link.data?.enabled); const registerLink = token ? `${window.location.origin}/?register=${token}` : "";
   const codeInputRef = useRef<HTMLInputElement>(null); const linkInputRef = useRef<HTMLInputElement>(null);
   const copyValue = async (text: string, input: HTMLInputElement | null, setDone: (value: boolean) => void) => { if (!text) return;
-    try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2500); return; } catch {   }
-    if (input) { input.focus(); input.select(); try { if (document.execCommand("copy")) { setDone(true); setTimeout(() => setDone(false), 2500); return; }
-      } catch {   } }
+    try { await navigator.clipboard.writeText(text); setDone(true); scheduleManagedTimeoutV605(() => setDone(false), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
+    if (input) { input.focus(); input.select(); try { if (document.execCommand("copy")) { setDone(true); scheduleManagedTimeoutV605(() => setDone(false), 2500); return; }
+      } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào ô, chọn hết và sao chép bằng tay."); };
   const copyCode = () => { void copyValue(token ?? "", codeInputRef.current, setCopied); };
   const copyLink = () => { void copyValue(registerLink, linkInputRef.current, setCopiedLink); };
@@ -971,7 +972,7 @@ function PublicRegistrationForm({ token }: { token: string }) {
   const info = useQuery({ queryKey: ["public-registration", token], queryFn: () => api.getPublicRegistration({ token }), retry: false });
   const [name, setName] = useState("");
   const [magicLoginHint] = useState<{ email: string; courseTitle: string; orderCode: string; hasPassword: boolean; message: string } | null>(() => { try {
-      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); if (!raw) return null; return JSON.parse(raw); } catch { return null; } });
+      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); if (!raw) return null; return safeParseJsonV605(raw); } catch { return null; } });
   const [email, setEmail] = useState(() => magicLoginHint?.email ?? ""); const [password, setPassword] = useState("");
   const [province, setProvince] = useState(DEFAULT_PROVINCE); const [schoolChoice, setSchoolChoice] = useState("");
   const [schoolCustom, setSchoolCustom] = useState(""); const [consent, setConsent] = useState(false);
@@ -1020,12 +1021,12 @@ function PublicRegistrationForm({ token }: { token: string }) {
     </form>
   </section>; }
 function makeClientRequestId(): string { try { if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") { return crypto.randomUUID(); }
-  } catch {   }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
 function makeStaffAuthHeaders(): Record<string, string> { return { "content-type": "application/json", "x-requested-with": "XMLHttpRequest",
     "x-request-id": makeClientRequestId(), }; }
-async function clearOwnerSession(): Promise<void> { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin",
-      headers: makeStaffAuthHeaders(), body: "{}", }); } catch { } }
+async function clearOwnerSession(): Promise<void> { try { await fetchWithTimeoutV605("/api/auth/staff-logout", { method: "POST", credentials: "same-origin",
+      headers: makeStaffAuthHeaders(), body: "{}", }); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 const TEACHER_PROVINCE_SCHOOL_HINT =
   "✨ Gợi ý nên điền (không bắt buộc): Nhập Tỉnh và Trường của bạn để mỗi khi tạo đề hoặc xuất Word/PDF, hệ thống tự động dàn sẵn khung tiêu đề 2 cột chuẩn đề thi chính thức (SỞ GD&ĐT... / TRƯỜNG... IN HOA cân đối) — không cần gõ lại thủ công.";
 function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => void }) { const [name, setName] = useState("");
@@ -1046,16 +1047,16 @@ function TeacherRegistrationFields({ onSwitchLogin }: { onSwitchLogin?: () => vo
     mutationFn: () => api.requestTeacherLoginCode({ email: sentTo }),
     onSuccess: (result) => { setDelivery(result.delivery); setCooldown(60); toast.success("Đã gửi lại mã", "Mã mới đã gửi về email của bạn."); },
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"), }); const verify = useMutation({ mutationFn: async () => {
-      const res = await fetch("/api/auth/staff-verify-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
+      const res = await fetchWithTimeoutV605("/api/auth/staff-verify-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: sentTo, code: otp }), });
       const data = (await res.json().catch(() => ({}))) as { error?: string; teacher?: { name: string } };
       if (!res.ok) throw new Error(data?.error || "Mã xác thực chưa đúng hoặc đã hết hạn."); return data; }, onSuccess: async (result) => {
       setTeacherToken(null); try { window.localStorage.removeItem("ht-student-session"); window.localStorage.removeItem("ht-student-code");
-        window.localStorage.setItem("ht-teacher-section", "matrices"); } catch {   }
-      try { window.dispatchEvent(new Event("ht-student-session-cleared")); } catch {   }
+        window.localStorage.setItem("ht-teacher-section", "matrices"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+      try { window.dispatchEvent(new Event("ht-student-session-cleared")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       toast.success(`Chào ${result.teacher?.name ?? "Thầy/Cô"}`, "Tài khoản giáo viên đã sẵn sàng — bạn dùng dịch vụ cơ bản ngay, không cần chờ duyệt.");
       let postRedirect: string | null = null; try { postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect");
-        if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch {   }
+        if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
       window.location.replace(postRedirect || "/ma-tran"); }, onError: (error) => toast.fromError(error, "Không đăng nhập được"), }); return <>
         <p className="gate-note">Đăng ký tài khoản giáo viên miễn phí để dùng dịch vụ cơ bản: soạn đề từ ma trận, thư viện và ngân hàng câu hỏi; gửi đề qua link / mã đề; chấm tự động và xem kết quả của đề mình gửi. Không gồm bán khóa học, mở lớp hay quản lý lớp. Mã xác thực 6 số sẽ gửi về email.</p>
         {!sentTo ? <form onSubmit={(event) => { event.preventDefault(); register.mutate(); }}>
@@ -1121,7 +1122,7 @@ function ClassMembersPanel({ course }: { course: CourseSummary }) { const queryC
   const [autoApprove, setAutoApprove] = useState(course.autoApprove); const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState(""); const [copied, setCopied] = useState("");
   const joinLink = course.classCode ? `${window.location.origin}/?join=${course.classCode}` : ""; const copyText = async (text: string, key: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(text); setCopied(key); scheduleManagedTimeoutV605(() => setCopied(""), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào ô, chọn hết và sao chép bằng tay."); }; const setAuto = useMutation({
     mutationFn: (next: boolean) => api.setClassAutoApprove({ courseId: course.id, autoApprove: next }),
     onSuccess: async (_result, next) => { setAutoApprove(next); await queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success(next ? "Đã bật tự động duyệt" : "Đã tắt tự động duyệt", next ? "Học sinh xin vào lớp bằng mã lớp sẽ vào ngay, không cần bạn duyệt tay." : "Học sinh xin vào sẽ ở trạng thái chờ duyệt — bạn duyệt từng em bên dưới."); },
@@ -1172,7 +1173,7 @@ function CourseBuilder({ course, onBack, onPreview, isTeacher = false }: { cours
   const [showLesson, setShowLesson] = useState(false); const [questionFor, setQuestionFor] = useState<number | null>(null);
   const [editingInfo, setEditingInfo] = useState(false); const [deleteId, setDeleteId] = useState<number | null>(null);
   const [copiedHead, setCopiedHead] = useState(false); const copyHeadCode = async () => { if (!course.classCode) return;
-    try { await navigator.clipboard.writeText(course.classCode); setCopiedHead(true); setTimeout(() => setCopiedHead(false), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(course.classCode); setCopiedHead(true); scheduleManagedTimeoutV605(() => setCopiedHead(false), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã lớp, chọn hết và sao chép bằng tay."); };
   type CourseTab = "lessons" | "exam_pack" | "students" | "codes" | "price";
   const looksLikeExamPack = !isTeacher && /10\+10|2\+2|gói khởi động|tổ hợp.*đề/i.test(course.title);
@@ -1300,14 +1301,14 @@ export function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceV
   const loggedIn = Boolean(accessCode || sessionToken); const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"register" | "login">("login");
   useEffect(() => { if (pendingCode) { setAuthTab("login"); setAuthOpen(true); } }, [pendingCode]); useEffect(() => {
-    if (!order || order.status !== "pending" || authVerifyInfo) return; let active = true; const timer = setInterval(async () => { try {
+    if (!order || order.status !== "pending" || authVerifyInfo) return; let active = true; let timer: ReturnType<typeof setInterval> | null = null; const stopOrderPoll = () => { if (timer) clearInterval(timer); }; void stopOrderPoll; timer = setInterval(async () => { try {
         if (!loggedIn && order.checkoutClaimToken) { const claimed = await api.claimPaidCheckoutSession({ orderType: "course", orderCode: order.orderCode,
             checkoutClaimToken: order.checkoutClaimToken, }); if (!active || !claimed.paid) return; if (claimed.requiresAuthVerification) { setAuthVerifyInfo({
               email: claimed.email ?? order.learnerEmail, notice: claimed.notice ||
                 `Thanh toán thành công! Khóa học đã mở trong tài khoản ${claimed.email ?? order.learnerEmail} — hãy nhập mật khẩu hoặc mã 6 số vừa gửi qua email.`,
             }); return; }
           if (claimed.sessionToken) { try { window.sessionStorage.setItem("ht-post-checkout-banner", claimed.notice ||
-                  "Khóa học đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",); } catch {   }
+                  "Khóa học đã mở khóa! Em hãy bấm Đặt mật khẩu (và kiểm tra lại email nhận thông báo) trong mục Tài khoản nhé.",); } catch (_errV605) { recordHandledCatchV605(_errV605); }
             toast.success("Thanh toán khóa học thành công!", "Khóa học đã mở trực tiếp — đang vào học ngay."); onSession(claimed.sessionToken);
             await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
             await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] }); }
@@ -1315,11 +1316,11 @@ export function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceV
         const res = await api.placeOrder({ courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || order.learnerEmail, accessCode, sessionToken });
         if (!active) return; if (res.status === "paid") { setOrder(res); await queryClient.invalidateQueries({ queryKey: ["course-learner", courseId] });
           await queryClient.invalidateQueries({ queryKey: ["my-enrollments"] });
-          toast.success("Thanh toán khóa học thành công!", "Khóa học đã mở khóa tự động trên tài khoản của em."); } } catch {   } }, 3000);
+          toast.success("Thanh toán khóa học thành công!", "Khóa học đã mở khóa tự động trên tài khoản của em."); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, 3000);
     return () => { active = false; clearInterval(timer); };
   }, [order, courseId, name, email, accessCode, sessionToken, loggedIn, authVerifyInfo, onSession, queryClient]);
   const copyText = async (text: string, key: string) => { if (!text) return;
-    try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay."); }; const applyPromo = useMutation({
     mutationFn: () => api.validatePromoCode({ code: promoCodeInput.trim(), scope: "course", courseId, buyerEmail: email.trim() || undefined, }),
     onSuccess: (res) => { if (res.valid && res.code) { setPromoError("");
@@ -1328,7 +1329,7 @@ export function BuyCoursePanel({ courseId, courseTitle, priceVnd, originalPriceV
     onError: (err) => { setAppliedPromo(null); setPromoError(formatActionError(err)); }, }); const place = useMutation({ mutationFn: () => api.placeOrder({
       courseId, learnerName: name.trim() || undefined, learnerEmail: email.trim() || undefined, guestGrade: !loggedIn ? guestGrade : undefined,
       promoCode: appliedPromo?.code || undefined, accessCode, sessionToken, }), onSuccess: (result) => { setOrder(result); if (result.checkoutClaimToken) {
-        try { window.sessionStorage.setItem(`ht-claim-${result.orderCode}`, result.checkoutClaimToken); } catch {   } } },
+        try { window.sessionStorage.setItem(`ht-claim-${result.orderCode}`, result.checkoutClaimToken); } catch (_errV605) { recordHandledCatchV605(_errV605); } } },
     onError: (error) => toast.fromError(error, "Không tạo được đơn mua"), }); const verifyExistingOtp = useMutation({
     mutationFn: () => api.verifyEmailLoginCode({ email: authVerifyInfo?.email ?? "", code: verifyOtp.trim() }), onSuccess: async (res) => {
       toast.success("Đăng nhập thành công!", "Khóa học đã mở trực tiếp trên tài khoản của em."); onSession(res.sessionToken);
@@ -1635,11 +1636,11 @@ function LearnerCourse({ courseId, onBack, accessCode, sessionToken, onSession, 
               hideExternalUpgradeCta={native}
               onRequestTierUpgrade={() => { setFreeTrialLesson1Open(false); try { const url = new URL(window.location.href);
                   if (url.searchParams.has("trialLesson1")) { url.searchParams.delete("trialLesson1");
-                    window.history.replaceState({}, "", url.pathname + url.search + url.hash); } } catch {   }
-                setTimeout(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); }}
+                    window.history.replaceState({}, "", url.pathname + url.search + url.hash); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
+                scheduleManagedTimeoutV605(() => buyPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); }}
               onExitFocusMode={() => { let cameDirectFromTrial = initialOpenMode === "trial"; try { const url = new URL(window.location.href);
                   if (url.searchParams.get("trialLesson1") === "1") { cameDirectFromTrial = true; url.searchParams.delete("trialLesson1");
-                    window.history.replaceState({}, "", url.pathname + url.search + url.hash); } } catch {   }
+                    window.history.replaceState({}, "", url.pathname + url.search + url.hash); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
                 setFreeTrialLesson1Open(false); if (cameDirectFromTrial) onBack(); }}
               renderMath={(tex) => <MathText>{tex}</MathText>}
             />
@@ -2443,7 +2444,7 @@ const syncStudentSectionUrl = (section: StudentSection, push = true) => { try { 
     const current = window.history.state as { studentSection?: unknown } | null;
     if (window.location.pathname === target && current?.studentSection === section) return;
     if (push) window.history.pushState({ studentSection: section }, "", target);
-    else window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, "", target); } catch {   } };
+    else window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, "", target); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
 type TrangNguyenPhase = "chao" | "cho" | "lam-viec"; const TRANG_NGUYEN_GREETING_MS = 5000; const TRANG_NGUYEN_IDLE_MS = 12000;
 let trangNguyenPhase: TrangNguyenPhase = "chao"; let trangNguyenListeners = new Set<() => void>();
 let trangNguyenIdleTimer: ReturnType<typeof setTimeout> | null = null; let trangNguyenStarted = false;
@@ -2455,7 +2456,7 @@ function trangNguyenScheduleIdle() { if (trangNguyenIdleTimer !== null) clearTim
   trangNguyenIdleTimer = setTimeout(() => trangNguyenSetPhase("cho"), TRANG_NGUYEN_IDLE_MS); }
 function trangNguyenNoteActivity() { if (trangNguyenPhase !== "chao") trangNguyenSetPhase("lam-viec"); trangNguyenScheduleIdle(); }
 function trangNguyenSubscribe(onStoreChange: () => void) { trangNguyenListeners.add(onStoreChange); if (!trangNguyenStarted) { trangNguyenStarted = true;
-    setTimeout(() => { trangNguyenSetPhase("lam-viec"); trangNguyenScheduleIdle(); }, TRANG_NGUYEN_GREETING_MS); trangNguyenScheduleIdle();
+    scheduleManagedTimeoutV605(() => { trangNguyenSetPhase("lam-viec"); trangNguyenScheduleIdle(); }, TRANG_NGUYEN_GREETING_MS); trangNguyenScheduleIdle();
     const onActivity = () => trangNguyenNoteActivity(); window.addEventListener("pointerdown", onActivity, { passive: true });
     window.addEventListener("keydown", onActivity); window.addEventListener("touchstart", onActivity, { passive: true });
     window.addEventListener("wheel", onActivity, { passive: true }); }
@@ -2540,14 +2541,14 @@ export function StudentPushSettings({ accessCode, sessionToken }: { accessCode?:
   </div>; }
 function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSession, onLogout, onOpen: _onOpen, initialAudience = "student", initialIntent = "login", initialSection, initialCourseId = null, initialCourseLessonId = null, onClearInitialCourse }: { courses: CourseSummary[]; accessCode: string; onAccessCode: (code: string) => void; sessionToken: string; onSession: (token: string) => void; onLogout: () => void; onOpen: (courseId: number, lessonId?: number) => void; initialAudience?: "student" | "teacher"; initialIntent?: AuthIntent; initialSection?: StudentSection; initialCourseId?: number | null; initialCourseLessonId?: number | null; onClearInitialCourse?: () => void }) {
   const [authIntent, setAuthIntent] = useState<AuthIntent>(initialIntent); const [mode, setMode] = useState<"password" | "email" | "code" | "forgot">(() => {
-    try { const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); if (raw) { const parsed = JSON.parse(raw);
-        if (parsed && parsed.hasPassword === false) return "email"; } } catch {}
+    try { const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); if (raw) { const parsed = safeParseJsonV605(raw);
+        if (parsed && parsed.hasPassword === false) return "email"; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return "password"; }); const [regName, setRegName] = useState(""); const [regGrade, setRegGrade] = useState<"10" | "11" | "12">("12");
   const [regProvince, setRegProvince] = useState(""); const [regSchool, setRegSchool] = useState("");
   const [intakeSession, setIntakeSession] = useState<string | null>(null); const [audience, setAudience] = useState<"student" | "teacher">(initialAudience);
   const invitedJoinCode = (() => { try { return new URLSearchParams(window.location.search).get("join")?.toUpperCase() ?? ""; } catch { return ""; } })();
   const [portalMagicHint] = useState<{ email: string; courseTitle: string; orderCode: string; hasPassword: boolean; message: string } | null>(() => { try {
-      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); return raw ? JSON.parse(raw) : null; } catch { return null; } });
+      const raw = window.sessionStorage.getItem("hghd_magic_login_hint_v511"); return raw ? safeParseJsonV605(raw) : null; } catch { return null; } });
   const [draftCode, setDraftCode] = useState(accessCode); const [email, setEmail] = useState(() => portalMagicHint?.email ?? "");
   const [password, setPassword] = useState(""); const [regConsent, setRegConsent] = useState(false);
   const [pendingStudentSession, setPendingStudentSession] = useState<string | null>(null); const [sentTo, setSentTo] = useState("");
@@ -2575,17 +2576,17 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     void registerStudentPushToken(sessionToken); }, [sessionToken]); const [section, setSection] = useState<StudentSection>(() => {
     if (initialCourseId) return "classroom"; if (initialSection) return initialSection; try { const fromPath = studentSectionForPath(window.location.pathname);
       if (fromPath) return fromPath; const saved = normalizeStudentSection(window.localStorage.getItem("ht-student-section")); if (saved) return saved;
-    } catch {   }
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return "today"; }); const clearStaleTrialParam = () => { try { const url = new URL(window.location.href); if (url.searchParams.has("trialLesson1")) {
-        url.searchParams.delete("trialLesson1"); window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash); } } catch {   } };
+        url.searchParams.delete("trialLesson1"); window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash); } } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const pickSection = (next: StudentSection, pushUrl = true) => { setSection(next); setEmbeddedCourse(null); if (next !== "classroom") {
       setJoinClassPanelOpen(false); }
-    onClearInitialCourse?.(); clearStaleTrialParam(); try { window.localStorage.setItem("ht-student-section", next); } catch {   }
+    onClearInitialCourse?.(); clearStaleTrialParam(); try { window.localStorage.setItem("ht-student-section", next); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (pushUrl) syncStudentSectionUrl(next); }; const openCourseInsideShell = (courseId: number, lessonId?: number, mode?: "study" | "trial" | "checkout",
   ) => { setJoinClassPanelOpen(false); clearStaleTrialParam(); syncStudentSectionUrl("classroom");
     pushHistoryDetail({ kind: "student-embedded-course", id: courseId, lessonId: lessonId ?? null, subKey: mode ?? "study" }); setEmbeddedCourse((prev) => ({
       courseId, lessonId: lessonId ?? null, mode, nonce: (prev?.nonce ?? 0) + 1, })); setSection("classroom");
-    try { window.localStorage.setItem("ht-student-section", "classroom"); } catch {   } }; const closeCourseInsideShell = () => { clearStaleTrialParam();
+    try { window.localStorage.setItem("ht-student-section", "classroom"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const closeCourseInsideShell = () => { clearStaleTrialParam();
     const activeCid = embeddedCourse?.courseId ?? null; if (activeCid !== null && closeHistoryDetail({ kind: "student-embedded-course", id: activeCid })) {
       return; }
     setEmbeddedCourse(null); onClearInitialCourse?.(); }; const [sectionSettled, setSectionSettled] = useState(false);
@@ -2606,11 +2607,11 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
     const candidate: StudentSection = initialSection ?? fromPath ?? defaultTab; const next: StudentSection =
       (candidate === "today" && ent?.showTodayTab === false) || (candidate === "ask" && ent?.showAskTab === false) ||
       (candidate === "video" && ent?.showVideoTab === false) || (candidate === "classroom" && ent?.showClassTab === false) ? "review"
-        : candidate; if (next !== section) { setSection(next); try { window.localStorage.setItem("ht-student-section", next); } catch {   } }
+        : candidate; if (next !== section) { setSection(next); try { window.localStorage.setItem("ht-student-section", next); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     if (studentSectionForPath(window.location.pathname) !== next) syncStudentSectionUrl(next, false); setSectionSettled(true);
   }, [audience, initialAudience, dashboardQuery.data, sectionSettled, section, initialSection, initialCourseId, embeddedCourse]); useEffect(() => {
     if (audience === "teacher" || initialAudience === "teacher") return;
-    try { window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, ""); } catch {   }
+    try { window.history.replaceState({ ...(window.history.state ?? {}), studentSection: section }, ""); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const onPopState = (event: PopStateEvent) => { const detail = readHistoryDetail(event.state); if (detail?.kind === "student-focus-sublayer") { return; }
       if (detail?.kind === "student-embedded-course") { setSection("classroom"); setEmbeddedCourse((prev) => prev && prev.courseId === detail.id ? prev
             : { courseId: detail.id, lessonId: detail.lessonId ?? null, mode: (detail.subKey as "study" | "trial" | "checkout") || "study",
@@ -2625,7 +2626,7 @@ function StudentPortal({ courses, accessCode, onAccessCode, sessionToken, onSess
   }, [audience, initialAudience]); const [profileFormOpen, setProfileFormOpen] = useState(false); const PENDING_EXAM_TOKEN_KEY = "ht-pending-exam-token";
   const [pendingExamToken, setPendingExamToken] = useState<string | null>(() => {
     try { return window.sessionStorage.getItem(PENDING_EXAM_TOKEN_KEY); } catch { return null; } }); const clearPendingExamToken = () => {
-    setPendingExamToken(null); try { window.sessionStorage.removeItem(PENDING_EXAM_TOKEN_KEY); } catch {   } }; const handleCommitmentDone = () => {
+    setPendingExamToken(null); try { window.sessionStorage.removeItem(PENDING_EXAM_TOKEN_KEY); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const handleCommitmentDone = () => {
     setProfileFormOpen(false); if (pendingExamToken) { const token = pendingExamToken; clearPendingExamToken(); window.location.assign(`/thi/${token}`); } };
   useEffect(() => { if (audience === "teacher" || initialAudience === "teacher" || !dashboardQuery.data || !pendingExamToken) return;
     if (dashboardQuery.data.profile.commitmentCompleted || dashboardQuery.data.profile.profileCompleted) { const token = pendingExamToken;
@@ -2951,7 +2952,7 @@ function SalesCard({ courses, onOpenSales }: { courses: { id: number; title: str
   const onSale = courses.filter((course) => course.status === "published" && course.priceVnd > 0);
   if (onSale.length === 0) return <section className="sales-card sales-card-empty" aria-label="Khóa học đang bán"><p><b>Chưa có khóa học nào đang bán.</b><span>Xuất bản khóa học có giá để mở bán.</span></p><button type="button" className="secondary" onClick={onOpenSales}>Mở Bán khóa học / Thanh toán →</button></section>;
   const list = orders.data?.orders ?? []; return <section className="sales-card" aria-label="Khóa học đang bán">
-    <header><div><span>Đang mở bán</span><h2>Khóa học đang bán</h2></div><button type="button" className="secondary" onClick={() => { try { sessionStorage.setItem("ht-billing-initial-tab", "course_orders"); window.dispatchEvent(new CustomEvent("ht-open-billing-tab", { detail: "course_orders" })); } catch {} onOpenSales(); }}>Quản lý đơn →</button></header>
+    <header><div><span>Đang mở bán</span><h2>Khóa học đang bán</h2></div><button type="button" className="secondary" onClick={() => { try { sessionStorage.setItem("ht-billing-initial-tab", "course_orders"); window.dispatchEvent(new CustomEvent("ht-open-billing-tab", { detail: "course_orders" })); } catch (_errV605) { recordHandledCatchV605(_errV605); } onOpenSales(); }}>Quản lý đơn →</button></header>
     <div className="sales-card-rows">{onSale.map((course) => { const courseOrders = list.filter((order) => order.courseId === course.id);
       const paidCnt = courseOrders.filter((order) => order.status === "paid").length;
       const claimedCnt = courseOrders.filter((order) => order.status === "pending" && Boolean(order.claimedPaidAt)).length;
@@ -2971,7 +2972,7 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) { 
   const saveInstructions = useMutation({ mutationFn: () => api.savePaymentInstructions({ paymentInstructions: instructions, bankName, bankBin, accountNumber, accountHolder }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["workspace"] }); queryClient.invalidateQueries({ queryKey: ["bank-settings"] }); toast.success("Đã lưu thông tin thanh toán", "Học sinh và giáo viên sẽ chuyển khoản vào tài khoản này."); }, onError: (error) => toast.fromError(error, "Không lưu được thông tin thanh toán") });
   const markPaid = useMutation({ mutationFn: (id: number) => api.markOrderPaid({ id }), onSuccess: (result) => { queryClient.invalidateQueries({ queryKey: ["orders"] }); queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã xác nhận thanh toán", result.activationCode ? `Mã kích hoạt đã cấp và gửi về email học sinh: ${result.activationCode}` : "Đơn đăng ký đã chuyển sang trạng thái đã thanh toán."); }, onError: (error) => toast.fromError(error, "Không xác nhận được thanh toán") });
   const [copied, setCopied] = useState(""); const copyText = async (text: string, key: string) => { if (!text) return;
-    try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(text); setCopied(key); scheduleManagedTimeoutV605(() => setCopied(""), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã, chọn hết và sao chép bằng tay."); }; const bankSettingsNode = (
     <form className="payment-settings" onSubmit={(event) => { event.preventDefault(); saveInstructions.mutate(); }}>
       <h2>Tài khoản ngân hàng nhận tiền</h2>
@@ -2996,8 +2997,8 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) { 
   const expiredOrderCountV37 = allCourseOrdersV37.filter((o) => o.status === "expired").length;
   const hiddenNonClaimedCountV37 = allCourseOrdersV37.length - realOrClaimedOrdersV37.length;
   const visibleCourseOrdersV37 = showQrDraftPreviewsV37 ? allCourseOrdersV37 : realOrClaimedOrdersV37; const pruneQrDraftsNowV37 = async () => {
-    if (!window.confirm(`Đánh dấu hết hạn ${activeQrDraftCountV37} lượt chỉ mới mở xem mã VietQR (chưa chuyển khoản)? Mọi đơn đã thanh toán và dấu vết sổ cái được giữ nguyên.`)) return;
-    setPruningDraftsV37(true); try { const tk = getTeacherToken(); const res = await fetch("/api/docx-shuffle/admin/cms/prune-draft-orders", { method: "POST",
+    if (!(await confirmDialogV605(`Đánh dấu hết hạn ${activeQrDraftCountV37} lượt chỉ mới mở xem mã VietQR (chưa chuyển khoản)? Mọi đơn đã thanh toán và dấu vết sổ cái được giữ nguyên.`))) return;
+    setPruningDraftsV37(true); try { const tk = getTeacherToken(); const res = await fetchWithTimeoutV605("/api/docx-shuffle/admin/cms/prune-draft-orders", { method: "POST",
         credentials: "include", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest",
           ...(tk ? { Authorization: `Bearer ${tk}` } : {}), }, body: "{}", });
       const data = (await res.json().catch(() => ({}))) as { deletedCount?: number; expiredCount?: number };
@@ -3021,7 +3022,7 @@ function OrdersView({ paymentInstructions }: { paymentInstructions: string }) { 
           </div>
         </div>
         {visibleCourseOrdersV37.length
-          ? <div className="order-list">{visibleCourseOrdersV37.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.status === "expired" ? <small style={{ color: "#64748b", fontWeight: 700 }}>⏱️ Đã hết hạn thanh toán{orderItem.expiredAt ? ` lúc ${new Date(orderItem.expiredAt).toLocaleString("vi-VN")}` : ""}</small> : orderItem.status === "pending" ? (orderItem.claimedPaidAt ? <small style={{ color: "#b45309", fontWeight: 700 }}>🔔 Học sinh báo đã chuyển lúc {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : <small style={{ opacity: 0.78 }}>👁️ Mới mở xem mã QR · Chưa chuyển khoản (SePay tự duyệt khi tiền vào)</small>) : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b><MathText>{orderItem.courseTitle}</MathText></b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · duyệt thu tiền mặt"}</span> : orderItem.status === "expired" ? <span className="status-pill" style={{ background: "#f1f5f9", color: "#475569" }}>Hết hạn</span> : <button type="button" className="secondary" disabled={markPaid.isPending} onClick={() => { if (window.confirm(`Chỉ dùng khi thu tiền mặt trực tiếp cho đơn ${orderItem.orderCode || "#" + orderItem.id} (chuyển khoản ngân hàng đã có SePay tự động mở khóa). Xác nhận cấp quyền học?`)) { markPaid.mutate(orderItem.id); } }}>Duyệt thu tiền mặt</button>}</div></article>)}</div>
+          ? <div className="order-list">{visibleCourseOrdersV37.map((orderItem) => <article key={orderItem.id}><div><span>#{orderItem.id} · {new Date(orderItem.createdAt).toLocaleDateString("vi-VN")}{orderItem.orderCode ? ` · Mã đơn ${orderItem.orderCode}` : ""}</span><h3>{orderItem.learnerName}</h3><p>{orderItem.learnerEmail}</p>{orderItem.status === "expired" ? <small style={{ color: "#64748b", fontWeight: 700 }}>⏱️ Đã hết hạn thanh toán{orderItem.expiredAt ? ` lúc ${new Date(orderItem.expiredAt).toLocaleString("vi-VN")}` : ""}</small> : orderItem.status === "pending" ? (orderItem.claimedPaidAt ? <small style={{ color: "#b45309", fontWeight: 700 }}>🔔 Học sinh báo đã chuyển lúc {new Date(orderItem.claimedPaidAt).toLocaleString("vi-VN")}</small> : <small style={{ opacity: 0.78 }}>👁️ Mới mở xem mã QR · Chưa chuyển khoản (SePay tự duyệt khi tiền vào)</small>) : null}{orderItem.activationCode ? <p>Mã kích hoạt: <code>{orderItem.activationCode}</code> <button type="button" className="secondary" onClick={() => copyText(orderItem.activationCode ?? "", `code-${orderItem.id}`)}>{copied === `code-${orderItem.id}` ? "Đã sao chép" : "Sao chép"}</button></p> : null}</div><div><b><MathText>{orderItem.courseTitle}</MathText></b><strong>{money.format(orderItem.amountVnd)}</strong></div><div>{orderItem.status === "paid" ? <span className="paid">Đã thanh toán{orderItem.paidVia === "sepay" ? " · tự động (SePay)" : " · duyệt thu tiền mặt"}</span> : orderItem.status === "expired" ? <span className="status-pill" style={{ background: "#f1f5f9", color: "#475569" }}>Hết hạn</span> : <button type="button" className="secondary" disabled={markPaid.isPending} onClick={() => { void confirmDialogV605(`Chỉ dùng khi thu tiền mặt trực tiếp cho đơn ${orderItem.orderCode || "#" + orderItem.id} (chuyển khoản ngân hàng đã có SePay tự động mở khóa). Xác nhận cấp quyền học?`).then((ok) => { if (ok) markPaid.mutate(orderItem.id); }); }}>Duyệt thu tiền mặt</button>}</div></article>)}</div>
           : <div className="inline-empty"><b>{hiddenNonClaimedCountV37 > 0 ? `Chưa có đơn chuyển khoản mới (đang ẩn ${activeQrDraftCountV37} lượt xem QR và ${expiredOrderCountV37} đơn hết hạn).` : "Chưa có đơn đăng ký khóa học."}</b><span>Khi học sinh chuyển khoản qua VietQR, đơn đã thanh toán sẽ tự động xuất hiện tại đây.</span></div>}
       </>; return <section className="orders">
     <header className="section-head">
@@ -3144,17 +3145,17 @@ function OwnerPasswordLoginForm({ email, onUseOtherEmail }: { email: string; onU
   const [showLoginPassword, setShowLoginPassword] = useState(false); const [showSetupPassword, setShowSetupPassword] = useState(false);
   const [showSetupConfirm, setShowSetupConfirm] = useState(false); const [ownerCapsLock, setOwnerCapsLock] = useState(false);
   const login = async (event: FormEvent) => { event.preventDefault(); if (!password || busy) return; setBusy(true); setError(""); try {
-      const res = await fetch("/owner/login", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
+      const res = await fetchWithTimeoutV605("/owner/login", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" },
         body: JSON.stringify({ password }), credentials: "same-origin", }); const data = await res.json().catch(() => ({})) as { error?: unknown };
       if (res.ok) { setPassword(""); await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-        toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch {}
+        toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); try { const postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect"); if (postRedirect) { window.sessionStorage.removeItem("ht-post-auth-redirect"); window.location.href = postRedirect; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
         return; }
       const message = typeof data?.error === "string" ? data.error : "Đăng nhập chưa thành công."; if (message.includes("chưa đặt mật khẩu")) {
         setMode("setup"); setSetupDone(false); setSetupError(""); setSetupPassword(password); setSetupConfirm(""); } else { setError(message); } } catch {
       setError("Không kết nối được tới máy chủ — thử lại sau."); } finally { setBusy(false); } }; const setup = async (event: FormEvent) => {
     event.preventDefault(); if (setupBusy) return; if (setupPassword.length < 8) { setSetupError("Mật khẩu phải từ 8 ký tự trở lên."); return; }
     if (setupPassword !== setupConfirm) { setSetupError("Hai lần nhập mật khẩu chưa khớp."); return; }
-    setSetupBusy(true); setSetupError(""); try { const res = await fetch("/owner/setup", { method: "POST",
+    setSetupBusy(true); setSetupError(""); try { const res = await fetchWithTimeoutV605("/owner/setup", { method: "POST",
         headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ password: setupPassword }),
         credentials: "same-origin", }); const data = await res.json().catch(() => ({})) as { error?: unknown }; if (res.ok) { setPassword(setupPassword);
         setSetupPassword(""); setSetupConfirm(""); setSetupDone(true); setMode("login");
@@ -3251,15 +3252,15 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     return () => window.clearTimeout(timer); }, [teacherCooldown]); void clearOwnerSession; void OwnerPasswordLoginForm;
   const finishStaffLogin = async (role: "owner" | "teacher", name?: string, status?: string) => { setTeacherToken(null); setTeacherOtp("");
     setTeacherPassword(""); setPendingTeacherSession(null); try { window.localStorage.removeItem("ht-student-session");
-      window.localStorage.removeItem("ht-student-code"); window.localStorage.setItem("ht-teacher-section", "matrices"); } catch {   }
-    try { window.dispatchEvent(new Event("ht-student-session-cleared")); } catch {   }
+      window.localStorage.removeItem("ht-student-code"); window.localStorage.setItem("ht-teacher-section", "matrices"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+    try { window.dispatchEvent(new Event("ht-student-session-cleared")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     await queryClient.invalidateQueries(); if (role === "owner") { toast.success("Đăng nhập thành công", "Chào thầy — trang quản trị đang mở."); } else {
       toast.success(`Chào ${name ?? "Thầy/Cô"}`, status === "suspended" ? "Tài khoản giáo viên đã bị khóa."
           : "Bạn đã đăng nhập vào trang giáo viên — dịch vụ cơ bản.",); }
     let postRedirect: string | null = null; try { postRedirect = window.sessionStorage.getItem("ht-post-auth-redirect");
-      if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch {   }
+      if (postRedirect) window.sessionStorage.removeItem("ht-post-auth-redirect"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     window.location.replace(postRedirect || "/ma-tran"); }; const loginStaffPassword = useMutation({ mutationFn: async () => {
-      const res = await fetch("/api/auth/staff-login", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
+      const res = await fetchWithTimeoutV605("/api/auth/staff-login", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: teacherEmail.trim(), password: teacherPassword }), }); const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean; role?: "owner" | "teacher"; teacher?: { name: string; status: string }; error?: string; }; if (!res.ok) {
         throw new Error(typeof data?.error === "string" ? data.error : "Email hoặc mật khẩu chưa đúng."); }
@@ -3270,7 +3271,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
       toast.success("Đã đặt mật khẩu", "Lần sau đăng nhập bằng email và mật khẩu này, khỏi mở Gmail lấy mã.");
       await finishStaffLogin("teacher", pendingTeacherSession.name, pendingTeacherSession.status); },
     onError: (error) => toast.fromError(error, "Không đặt được mật khẩu"), }); const requestStaffCodeCall = async (targetEmail: string) => {
-    const res = await fetch("/api/auth/staff-request-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
+    const res = await fetchWithTimeoutV605("/api/auth/staff-request-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
       body: JSON.stringify({ email: targetEmail.trim() }), }); const data = (await res.json().catch(() => ({}))) as { ok?: boolean;
       delivery?: "queued" | "unavailable"; cooldownSec?: number; error?: string; }; if (!res.ok) {
       throw new Error(typeof data?.error === "string" ? data.error : "Không gửi được mã đăng nhập."); }
@@ -3281,7 +3282,7 @@ function TeacherLoginForm({ intent = "login", onIntentChange }: { intent?: AuthI
     mutationFn: () => requestStaffCodeCall(teacherSentTo), onSuccess: (result) => { setTeacherDelivery(result.delivery ?? "queued");
       setTeacherCooldown(result.cooldownSec ?? 60); toast.success("Đã gửi lại mã", "Vui lòng kiểm tra hộp thư của bạn."); },
     onError: (error) => toast.fromError(error, "Không gửi lại được mã"), }); const verifyTeacherCode = useMutation({ mutationFn: async () => {
-      const res = await fetch("/api/auth/staff-verify-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
+      const res = await fetchWithTimeoutV605("/api/auth/staff-verify-code", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(),
         body: JSON.stringify({ email: teacherSentTo, code: teacherOtp }), }); const data = (await res.json().catch(() => ({}))) as { ok?: boolean;
         teacher?: { name: string; status: string; hasPassword: boolean }; error?: string; }; if (!res.ok || !data.teacher) {
         throw new Error(typeof data?.error === "string" ? data.error : "Mã xác thực chưa đúng hoặc đã hết hạn."); }
@@ -3342,7 +3343,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
         if (p.get("library") !== null || h === "thu-vien-de-thi") { setView(studentLoggedIn && !forceStorefront ? "portal" : "library");
           if (studentLoggedIn && !forceStorefront) setPortalSection("review"); return; }
         if (p.get("courses") !== null || h === "khoa-hoc") { setView("courses"); return; }
-        setView("home"); } catch {} }; window.addEventListener("popstate", syncFromUrl); return () => window.removeEventListener("popstate", syncFromUrl);
+        setView("home"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; window.addEventListener("popstate", syncFromUrl); return () => window.removeEventListener("popstate", syncFromUrl);
   }, [studentLoggedIn, forceStorefront]);
   const openPortal = (intent: AuthIntent) => { setPortalAudience("student"); setPortalIntent(intent); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop(); };
   const openLibraryShowcaseOrPortal = () => { if (studentLoggedIn && !forceStorefront) { setPortalAudience("student"); setPortalIntent("login");
@@ -3354,11 +3355,11 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
   const visitorWs = useQuery({ queryKey: ["workspace"], queryFn: () => api.getWorkspace({}), staleTime: 30_000 });
   const visitorHasActiveStaff = Boolean(visitorWs.data?.isOwner || visitorWs.data?.teacher || forceStorefront);
   const openCoursesPage = () => setView("courses"); const openTeacherShufflePortal = () => {
-    try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch {}
+    try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (visitorHasActiveStaff) { try { window.sessionStorage.removeItem("ht-post-auth-redirect");
         window.history.pushState({ section: "docx-shuffle" }, "", "/tron-de"); window.dispatchEvent(new PopStateEvent("popstate")); window.scrollTo({ top: 0 });
         return; } catch { window.location.assign("/tron-de"); return; } }
-    try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch {}
+    try { window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop();
     toast.info("Trộn đề Word & LaTeX cho Giáo viên", "Đăng ký tài khoản giáo viên miễn phí để nhận lượt tải dùng thử và mở ngay máy trộn đề."); };
   useEffect(() => { try { const params = new URLSearchParams(window.location.search);
@@ -3367,7 +3368,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
       } else if (params.get("teacher-register") === "1" || (window.location.pathname === "/tron-de" && !visitorHasActiveStaff)) {
         window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); window.sessionStorage.setItem("ht-post-auth-redirect", "/tron-de");
         setPortalAudience("teacher"); setPortalIntent("register"); setPortalSection(undefined); setPortalNonce((value) => value + 1); setView("portal"); scrollGateTop();
-      } } catch {} }, [visitorHasActiveStaff]); if (view === "casio-lab") { return <>
+      } } catch (_errV605) { recordHandledCatchV605(_errV605); } }, [visitorHasActiveStaff]); if (view === "casio-lab") { return <>
       <PublicHeader onLogin={openPortal} onHome={() => setView("home")} onLibrary={headerLibrary} onCourses={openCoursesPage} onShuffle={openTeacherShufflePortal} onCasioLab={openCasioLab} editable={ownerPreview} studentSession={sessionToken} studentCode={studentCode} onGoStudentPortal={() => navigateSpaPath("/hoc/hom-nay")} onStudentLogout={onStudentLogout} />
       <div className="page-wrap visitor-library-view">
         <CasioPracticeLab
@@ -3377,7 +3378,7 @@ function VisitorHome({ courses, onOpen, studentCode, onStudentCode, sessionToken
           isOwner={ownerPreview}
           onManageSkills={ownerPreview ? () => { try { window.localStorage.setItem("ht-teacher-section", "bank-questions");
               (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
-            } catch {   }
+            } catch (_errV605) { recordHandledCatchV605(_errV605); }
             window.location.assign("/ngan-hang"); } : undefined}
         />
       </div>
@@ -3591,7 +3592,7 @@ function TeachersAdminPanel() { const queryClient = useQueryClient(); const [fil
     mutationFn: ({ teacherId, action }: { teacherId: number; action: "suspend" | "reopen" | "approve" }) => api.setTeacherStatus({ teacherId, action, reason: "" }),
     onSuccess: async (_result, { action }) => { await queryClient.invalidateQueries({ queryKey: ["teachers"] }); toast.success(action === "suspend" ? "Đã khóa tài khoản giáo viên" : action === "approve" ? "Đã duyệt kích hoạt giáo viên" : "Đã mở lại tài khoản giáo viên", action === "suspend" ? "Mọi phiên đăng nhập của giáo viên đó đã bị đăng xuất." : ""); },
     onError: (error) => toast.fromError(error, "Không cập nhật được trạng thái giáo viên"), });
-  const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/overview", { headers: token ? { authorization: `Bearer ${token}` } : {} }); if (!r.ok) return null; return (await r.json()) as { teachers?: { id: number; credits: number; totalPurchased: number }[] }; } }); const walletByTeacherId = useMemo(() => { const map = new Map<number, { credits: number; totalPurchased: number }>(); for (const t of shuffleOverview.data?.teachers ?? []) { map.set(t.id, { credits: t.credits ?? 0, totalPurchased: t.totalPurchased ?? 0 }); } return map; }, [shuffleOverview.data]); const grantCredits = useMutation({ mutationFn: async (teacher: TeacherRow) => { const token = getTeacherToken(); const r = await fetch("/api/docx-shuffle/admin/grant-credits", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ teacherId: teacher.id, email: teacher.email, delta: 10 }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async (_res, teacher) => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã cộng +10 lượt trộn", `Tài khoản ${teacher.email} đã được cộng 10 lượt trộn.`); }, onError: (error) => toast.fromError(error, "Không cộng được lượt trộn") }); const teachers = list.data?.teachers ?? [];
+  const shuffleOverview = useQuery({ queryKey: ["docx-shuffle-admin-overview"], queryFn: async () => { const token = getTeacherToken(); const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/overview", { headers: token ? { authorization: `Bearer ${token}` } : {} }); if (!r.ok) return null; return (await r.json()) as { teachers?: { id: number; credits: number; totalPurchased: number }[] }; } }); const walletByTeacherId = useMemo(() => { const map = new Map<number, { credits: number; totalPurchased: number }>(); for (const t of shuffleOverview.data?.teachers ?? []) { map.set(t.id, { credits: t.credits ?? 0, totalPurchased: t.totalPurchased ?? 0 }); } return map; }, [shuffleOverview.data]); const grantCredits = useMutation({ mutationFn: async (teacher: TeacherRow) => { const token = getTeacherToken(); const r = await fetchWithTimeoutV605("/api/docx-shuffle/admin/grant-credits", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ teacherId: teacher.id, email: teacher.email, delta: 10 }) }); if (!r.ok) throw new Error(`Lỗi (${r.status})`); return r.json(); }, onSuccess: async (_res, teacher) => { await queryClient.invalidateQueries({ queryKey: ["docx-shuffle-admin-overview"] }); toast.success("Đã cộng +10 lượt trộn", `Tài khoản ${teacher.email} đã được cộng 10 lượt trộn.`); }, onError: (error) => toast.fromError(error, "Không cộng được lượt trộn") }); const teachers = list.data?.teachers ?? [];
   return <section className="teachers-admin">
     <header className="studio-heading"><div><span>Chỉ chủ sở hữu</span><h1>Giáo viên tự đăng ký</h1><p>Giáo viên tự đăng ký dịch vụ cơ bản: soạn đề, ngân hàng câu hỏi và video; không bán khóa hay mở lớp. Quản trị chỉ khóa hoặc mở lại tài khoản tại đây.</p></div></header>
     <nav className="bank-tabs" aria-label="Lọc giáo viên theo trạng thái">
@@ -3702,23 +3703,23 @@ function AppSearchKindIcon({ kind }: { kind: AppSearchResult["kind"] }) {
 function TeacherScoresView() { return <TeacherScoresDashboard />; }
 function TeacherStartChecklist({ summary, onCreateClass, onNavigate, isTeacher = false }: { summary: TeacherSummary; onCreateClass: () => void; onNavigate: (section: TeacherSection) => void; isTeacher?: boolean }) {
   const queryClient = useQueryClient();
-  const [sampleIds, setSampleIds] = useState<{ courseId?: number; questionId?: number; lessonId?: number }>(() => { try { return JSON.parse(window.localStorage.getItem("ht-sample-data") ?? "{}") as { courseId?: number; questionId?: number; lessonId?: number }; } catch { return {}; } });
+  const [sampleIds, setSampleIds] = useState<{ courseId?: number; questionId?: number; lessonId?: number }>(() => { try { return safeParseJsonV605(window.localStorage.getItem("ht-sample-data") ?? "{}") as { courseId?: number; questionId?: number; lessonId?: number }; } catch { return {}; } });
   const createSample = useMutation({ mutationFn: async () => {
       const course = await api.saveCourse({ title: "Lớp mẫu — xóa được", grade: "Lớp 10", description: "Lớp mẫu để thử tính năng. Xóa bằng nút Xóa dữ liệu mẫu.", priceVnd: 0, status: "draft" });
       const lesson = await api.saveBankLesson({ grade: "Lớp 10", chapter: "Chương mẫu", title: "Bài mẫu — xóa được" });
       const question = await api.saveBankQuestion({ grade: "Lớp 10", lesson: "Bài mẫu — xóa được", questionType: "multiple_choice", level: 1, promptTex: "Câu hỏi mẫu: $1+1$ bằng bao nhiêu?", options: ["1", "2", "3", "4"], answerTex: "B", explanationTex: "$1+1=2$.", tags: "Mẫu", status: "draft" });
       return { courseId: course.id, lessonId: lesson.id, questionId: question.id }; },
-    onSuccess: async (ids) => { setSampleIds(ids); try { window.localStorage.setItem("ht-sample-data", JSON.stringify(ids)); } catch {   } await queryClient.invalidateQueries(); toast.success("Đã tạo dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã sẵn sàng để thử — xóa bằng một nút khi xong."); },
+    onSuccess: async (ids) => { setSampleIds(ids); try { window.localStorage.setItem("ht-sample-data", JSON.stringify(ids)); } catch (_errV605) { recordHandledCatchV605(_errV605); } await queryClient.invalidateQueries(); toast.success("Đã tạo dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã sẵn sàng để thử — xóa bằng một nút khi xong."); },
     onError: (error) => toast.fromError(error, "Không tạo được dữ liệu mẫu"), }); const deleteSample = useMutation({ mutationFn: async () => {
       if (sampleIds.questionId) await api.deleteBankQuestion({ id: sampleIds.questionId });
       if (sampleIds.lessonId) await api.deleteBankLesson({ id: sampleIds.lessonId }).catch(() => undefined);
       if (sampleIds.courseId) await api.deleteCourse({ id: sampleIds.courseId }); },
-    onSuccess: async () => { setSampleIds({}); try { window.localStorage.removeItem("ht-sample-data"); } catch {   } await queryClient.invalidateQueries(); toast.success("Đã xóa dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã được gỡ."); },
+    onSuccess: async () => { setSampleIds({}); try { window.localStorage.removeItem("ht-sample-data"); } catch (_errV605) { recordHandledCatchV605(_errV605); } await queryClient.invalidateQueries(); toast.success("Đã xóa dữ liệu mẫu", "Lớp mẫu, bài mẫu và câu hỏi mẫu đã được gỡ."); },
     onError: (error) => toast.fromError(error, "Không xóa được dữ liệu mẫu"), });
   const dispatchTeacherJump = (target: "bank-add-question" | "matrix-new" | "matrix-generate" | "exams-list") => { try {
       (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target, ts: Date.now(), };
-      window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } })); window.setTimeout(() => {
-        window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } })); }, 90); } catch { } }; const jumpToQuestions = () => {
+      window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } })); scheduleManagedTimeoutV605(() => {
+        window.dispatchEvent(new CustomEvent("ht-teacher-jump", { detail: { target } })); }, 90); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const jumpToQuestions = () => {
     onNavigate("bank-questions"); dispatchTeacherJump("bank-add-question"); }; const jumpToNewMatrix = () => { onNavigate("matrices");
     dispatchTeacherJump("matrix-new"); }; const jumpToGenerateOrExams = () => { onNavigate("matrices");
     if (summary.exams > 0) dispatchTeacherJump("exams-list"); else if (summary.matrices > 0) dispatchTeacherJump("matrix-generate");
@@ -3760,7 +3761,7 @@ function TeacherRightPanel({ isTeacher = false, teacher = null, onOpenSearchResu
   const searchHistory = useQuery({ queryKey: ["teacher-search-history"], queryFn: () => api.listTeacherSearchHistory({}), enabled: !isTeacher });
   const teacherProfile = useQuery({ queryKey: ["teacher-profile"], queryFn: () => api.getTeacherProfile({}), enabled: isTeacher });
   const teacherLogout = useMutation({ mutationFn: async () => {
-      await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" }); return { ok: true };
+      await fetchWithTimeoutV605("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" }); return { ok: true };
     }, onSuccess: () => { queryClient.clear(); setTeacherToken(null); window.location.assign("/"); }, onError: () => { queryClient.clear(); setTeacherToken(null); window.location.assign("/"); }, });
   const [passwordFormOpen, setPasswordFormOpen] = useState(false); const changeTeacherPassword = useMutation({
     mutationFn: (input: { newPassword: string; currentPassword?: string }) => api.setTeacherPassword({ ...input, teacherToken: getTeacherToken() ?? "" }),
@@ -3814,7 +3815,7 @@ function TeacherRightPanel({ isTeacher = false, teacher = null, onOpenSearchResu
       <b className="muse-profile-name">Giáo viên</b>
       <span className="muse-profile-status" title="Đã kết nối · Quản trị"><i aria-hidden="true" /><span className="muse-profile-status-text">Đã kết nối · Quản trị</span></span>
       { }
-      <button type="button" className="text-button muted" onClick={async () => { try { await fetch("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" }); } catch {   } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
+      <button type="button" className="text-button muted" onClick={async () => { try { await fetchWithTimeoutV605("/api/auth/staff-logout", { method: "POST", credentials: "same-origin", headers: makeStaffAuthHeaders(), body: "{}" }); } catch (_errV605) { recordHandledCatchV605(_errV605); } setTeacherToken(null); await queryClient.invalidateQueries(); toast.success("Đã đăng xuất", "Phiên đăng nhập giáo viên đã đóng."); }}>Đăng xuất</button></>}
     </div>
     {isTeacher && accountOpen ? <section className="teacher-panel-result account-section" aria-label="Tài khoản giáo viên">
       <h3 className="settings-section-title">Tài khoản</h3>
@@ -3970,7 +3971,7 @@ function TeacherRightPanel({ isTeacher = false, teacher = null, onOpenSearchResu
   </section>; }
 export function App() { const queryClient = useQueryClient(); useStorefrontUiConfigV35(); const [publicRoutePath, setPublicRoutePath] = useState<string>(() => {
     try { return window.location.pathname; } catch { return "/"; } }); useEffect(() => { const syncPath = () => {
-      try { setPublicRoutePath(window.location.pathname); } catch {   } }; window.addEventListener("popstate", syncPath);
+      try { setPublicRoutePath(window.location.pathname); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; window.addEventListener("popstate", syncPath);
     return () => window.removeEventListener("popstate", syncPath); }, []); const navigatePublicRoute = (nextPath: string) => { try {
       window.history.pushState({}, "", nextPath); const parsed = new URL(nextPath, window.location.origin); setPublicRoutePath(parsed.pathname);
       window.dispatchEvent(new PopStateEvent("popstate")); const root = document.querySelector<HTMLElement>("[data-generated-space-root]");
@@ -3987,35 +3988,35 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
   const onboarding = useQuery({ queryKey: ["teacher-onboarding"], queryFn: () => api.getTeacherOnboarding({}), enabled: Boolean(workspace.data?.isOwner) });
   useEffect(() => { if (workspace.error && getTeacherToken() && /hết hạn/i.test(String(workspace.error))) { setTeacherToken(null);
       void queryClient.invalidateQueries({ queryKey: ["workspace"] }); } }, [workspace.error, queryClient]);
-  const [teacherSection, setTeacherSection] = useState<TeacherSection>(() => { try { const qs = new URLSearchParams(window.location.search); if (qs.get("tron-de") === "1") { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch {   } return "docx-shuffle"; } const detail = readHistoryDetail(); if (detail?.kind === "course") return "studio"; const fromPath = sectionForPath(window.location.pathname); if (fromPath) { try { window.localStorage.setItem("ht-teacher-section", fromPath); } catch {   } return fromPath; } const saved = window.localStorage.getItem("ht-teacher-section"); const legacy = legacyTeacherSection(saved); if (legacy) return legacy; return TEACHER_SECTIONS.includes(saved as TeacherSection) ? (saved as TeacherSection) : "matrices"; } catch { return "matrices"; } });
+  const [teacherSection, setTeacherSection] = useState<TeacherSection>(() => { try { const qs = new URLSearchParams(window.location.search); if (qs.get("tron-de") === "1") { try { window.localStorage.setItem("ht-teacher-section", "docx-shuffle"); } catch (_errV605) { recordHandledCatchV605(_errV605); } return "docx-shuffle"; } const detail = readHistoryDetail(); if (detail?.kind === "course") return "studio"; const fromPath = sectionForPath(window.location.pathname); if (fromPath) { try { window.localStorage.setItem("ht-teacher-section", fromPath); } catch (_errV605) { recordHandledCatchV605(_errV605); } return fromPath; } const saved = window.localStorage.getItem("ht-teacher-section"); const legacy = legacyTeacherSection(saved); if (legacy) return legacy; return TEACHER_SECTIONS.includes(saved as TeacherSection) ? (saved as TeacherSection) : "matrices"; } catch { return "matrices"; } });
   const [bankTab, setBankTab] = useState<BankTab>(() => { try { return bankTabForPath(window.location.pathname) ?? legacyBankTab(window.localStorage.getItem("ht-teacher-section")) ?? bankTabForSection(teacherSection) ?? "questions"; } catch { return bankTabForSection(teacherSection) ?? "questions"; } });
   const [studentTab, setStudentTab] = useState<StudentTab>("tasks"); const pickTeacherSection = (next: TeacherSection, pushUrl = true) => {
     setTeacherSection(next); const mapped = bankTabForSection(next); if (mapped) setBankTab(mapped); setSelectedId(null); setCreating(false);
-    try { window.localStorage.setItem("ht-teacher-section", next); } catch {   }
+    try { window.localStorage.setItem("ht-teacher-section", next); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (pushUrl) syncSectionUrl(next, mapped); }; useEffect(() => {
-    try { window.history.replaceState({ ...(window.history.state ?? {}), section: teacherSection }, ""); } catch {   }
+    try { window.history.replaceState({ ...(window.history.state ?? {}), section: teacherSection }, ""); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     const onPopState = (event: PopStateEvent) => { const detail = readHistoryDetail(event.state);
       if (detail?.kind === "learner-course") { setLearnerCourseId(detail.id); setLearnerLessonId(detail.lessonId ?? null); return; }
       if (detail?.kind === "course") { setTeacherSection("studio"); setSelectedId(detail.id);
-        try { window.localStorage.setItem("ht-teacher-section", "studio"); } catch {   }
+        try { window.localStorage.setItem("ht-teacher-section", "studio"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         return; }
       setLearnerCourseId(null); setLearnerLessonId(null); if (window.location.pathname.startsWith("/hoc/")) return; if (detail) {
         const detailSection = (event.state as { section?: unknown } | null)?.section;
         if (typeof detailSection === "string" && TEACHER_SECTIONS.includes(detailSection as TeacherSection)) {
           setTeacherSection(detailSection as TeacherSection); const detailTab = bankTabForSection(detailSection as TeacherSection);
           if (detailTab) setBankTab(detailTab); const pathTab = bankTabForPath(window.location.pathname); if (pathTab) setBankTab(pathTab);
-          try { window.localStorage.setItem("ht-teacher-section", detailSection); } catch {   }
+          try { window.localStorage.setItem("ht-teacher-section", detailSection); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         } else if (typeof detailSection === "string" && legacyTeacherSection(detailSection)) {
           const mapped = legacyTeacherSection(detailSection) as TeacherSection; setTeacherSection(mapped);
           const legacyTab = legacyBankTab(detailSection) ?? bankTabForSection(mapped); if (legacyTab) setBankTab(legacyTab);
-          try { window.localStorage.setItem("ht-teacher-section", mapped); } catch {   } }
+          try { window.localStorage.setItem("ht-teacher-section", mapped); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
         return; }
       const stateObj = event.state as { section?: unknown; bankTab?: unknown } | null; const fromState = stateObj?.section;
       if (typeof fromState === "string" && TEACHER_SECTIONS.includes(fromState as TeacherSection)) { pickTeacherSection(fromState as TeacherSection, false); const savedBt = typeof stateObj?.bankTab === "string" ? (stateObj.bankTab as BankTab) : null; const pathTab = bankTabForPath(window.location.pathname) ?? savedBt; if (pathTab) setBankTab(pathTab); return; }
       if (typeof fromState === "string" && legacyTeacherSection(fromState)) { const mapped = legacyTeacherSection(fromState) as TeacherSection; pickTeacherSection(mapped, false); const legacyTab = legacyBankTab(fromState); if (legacyTab) setBankTab(legacyTab); return; }
       const fromPath = sectionForPath(window.location.pathname);
       if (fromPath) { pickTeacherSection(fromPath, false); const pathTab = bankTabForPath(window.location.pathname); if (pathTab) setBankTab(pathTab); return; }
-      try { const saved = window.localStorage.getItem("ht-teacher-section"); if (saved && TEACHER_SECTIONS.includes(saved as TeacherSection)) pickTeacherSection(saved as TeacherSection, false); else if (saved && legacyTeacherSection(saved)) { const mapped = legacyTeacherSection(saved) as TeacherSection; pickTeacherSection(mapped, false); const legacyTab = legacyBankTab(saved); if (legacyTab) setBankTab(legacyTab); } } catch {   }
+      try { const saved = window.localStorage.getItem("ht-teacher-section"); if (saved && TEACHER_SECTIONS.includes(saved as TeacherSection)) pickTeacherSection(saved as TeacherSection, false); else if (saved && legacyTeacherSection(saved)) { const mapped = legacyTeacherSection(saved) as TeacherSection; pickTeacherSection(mapped, false); const legacyTab = legacyBankTab(saved); if (legacyTab) setBankTab(legacyTab); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     }; window.addEventListener("popstate", onPopState); return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); const [studentFocusId, setStudentFocusId] = useState<number | null>(null); const [studentFocusSignal, setStudentFocusSignal] = useState(0);
@@ -4028,7 +4029,7 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
     try { return window.localStorage.getItem("ht-teacher-rail-collapsed") === "1"; } catch { return false; } });
   const rightRailCollapsedRef = useRef(rightRailCollapsed); rightRailCollapsedRef.current = rightRailCollapsed; const autoExpandedByMatrixRef = useRef(false);
   const toggleRightRail = (next: boolean) => { autoExpandedByMatrixRef.current = false; setRightRailCollapsed(next);
-    try { window.localStorage.setItem("ht-teacher-rail-collapsed", next ? "1" : "0"); } catch {   } }; useEffect(() => {
+    try { window.localStorage.setItem("ht-teacher-rail-collapsed", next ? "1" : "0"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; useEffect(() => {
     const onMatrixFormToggle = (event: Event) => { const detail = (event as CustomEvent<{ open?: boolean }>).detail; if (detail?.open) {
         if (!rightRailCollapsedRef.current) { autoExpandedByMatrixRef.current = true; setRightRailCollapsed(true); }
       } else if (autoExpandedByMatrixRef.current) { autoExpandedByMatrixRef.current = false; setRightRailCollapsed(false); } }; void onMatrixFormToggle; }, []);
@@ -4041,11 +4042,11 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
   const [studentCode, setStudentCode] = useState(() => { try { return window.localStorage.getItem("ht-student-code") ?? ""; } catch { return ""; } });
   const [studentSession, setStudentSession] = useState(() => { try { return window.localStorage.getItem("ht-student-session") ?? ""; } catch { return ""; } });
   const onStudentCode = (code: string) => { setStudentCode(code); try { if (code) window.localStorage.setItem("ht-student-code", code);
-      else window.localStorage.removeItem("ht-student-code"); } catch {   }
+      else window.localStorage.removeItem("ht-student-code"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (code) { setStorefrontPreview(false, false); void queryClient.invalidateQueries({ queryKey: ["workspace"] }); const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath); else { let redirected = false; try { const raw = window.sessionStorage.getItem("ht-pending-checkout");
-          const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null; if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
-            navigatePublicRoute(parsed.returnTo); redirected = true; } } catch {   }
+          const parsed = raw ? (safeParseJsonV605(raw) as { returnTo?: string }) : null; if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
+            navigatePublicRoute(parsed.returnTo); redirected = true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
         if (!redirected && !learnerCourseId && studentSectionForPath(window.location.pathname) === null) { navigatePublicRoute("/hoc/hom-nay"); } } } };
   useEffect(() => { if (typeof window === "undefined") return; try { const params = new URLSearchParams(window.location.search);
       const magicOrder = (params.get("magicOrder") ?? params.get("order") ?? "").trim().toUpperCase();
@@ -4056,27 +4057,33 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
       for (const k of ["magicOrder", "magicEmail", "magicCourseId", "magicExp", "magicSig", "classroomCourseId"]) { params.delete(k); }
       if (magicSig || magicCourseId > 0) { params.delete("order"); params.delete("email"); }
       const cleanQs = params.toString(); window.history.replaceState({}, "", `/hoc/tren-lop${cleanQs ? `?${cleanQs}` : ""}`);
-      void fetch("/api/showroom/magic-classroom-enter", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      const fallbackStoredTok = (() => { try { return window.localStorage.getItem("ht-student-session") || undefined; } catch (_e) { recordHandledCatchV605(_e); return undefined; } })();
+      void fetchWithTimeoutV605("/api/showroom/magic-classroom-enter", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({
           orderCode: magicOrder, email: magicEmail || undefined, courseId: magicCourseId || undefined, exp: magicExp || undefined, sig: magicSig || undefined,
-          currentSessionToken: studentSession || window.localStorage.getItem("ht-student-session") || undefined, }), }) .then((r) => r.json()) .then((res) => {
-          if (!res || !res.ok) return; window.sessionStorage.setItem("hghd_magic_classroom_welcome_v511", JSON.stringify({ courseId: res.courseId,
+          currentSessionToken: studentSession || fallbackStoredTok, }), }) .then((r) => r.json()) .then((res) => {
+          if (!res || !res.ok) return;
+          try {
+            window.sessionStorage.setItem("hghd_magic_classroom_welcome_v511", JSON.stringify({ courseId: res.courseId,
               courseTitle: res.courseTitle, orderCode: res.orderCode, classCode: res.classCode || "", studentName: res.studentName,
-              studentEmail: res.studentEmail, hasPassword: Boolean(res.hasPassword), ts: Date.now(), }),); if (res.autoLoggedIn && res.sessionToken) {
-            window.sessionStorage.removeItem("hghd_magic_login_hint_v511"); setStudentSession(res.sessionToken);
-            try { window.localStorage.setItem("ht-student-session", res.sessionToken); } catch {}
-            void queryClient.invalidateQueries(); navigatePublicRoute("/hoc/tren-lop"); } else if (res.requiresLogin) { window.sessionStorage.setItem(
+              studentEmail: res.studentEmail, hasPassword: Boolean(res.hasPassword), ts: Date.now(), }),);
+          } catch (_e) { recordHandledCatchV605(_e); }
+          if (res.autoLoggedIn && res.sessionToken) {
+            try { window.sessionStorage.removeItem("hghd_magic_login_hint_v511"); } catch (_e) { recordHandledCatchV605(_e); }
+            setStudentSession(res.sessionToken);
+            try { window.localStorage.setItem("ht-student-session", res.sessionToken); } catch (_errV605) { recordHandledCatchV605(_errV605); }
+            void queryClient.invalidateQueries(); navigatePublicRoute("/hoc/tren-lop"); } else if (res.requiresLogin) { try { window.sessionStorage.setItem(
               "hghd_magic_login_hint_v511", JSON.stringify({ email: res.studentEmail, courseTitle: res.courseTitle, orderCode: res.orderCode,
-                hasPassword: Boolean(res.hasPassword), message: res.message, }),);
+                hasPassword: Boolean(res.hasPassword), message: res.message, }),); } catch (_e) { recordHandledCatchV605(_e); }
             window.sessionStorage.setItem("ht-pending-checkout", JSON.stringify({ returnTo: "/hoc/tren-lop" })); navigatePublicRoute("/?auth=login"); } })
-        .catch(() => {}); } catch {} }, []); const onStudentSession = (token: string) => { setStudentSession(token); try {
-      if (token) window.localStorage.setItem("ht-student-session", token); else window.localStorage.removeItem("ht-student-session"); } catch {   }
+        .catch(() => {}); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); const onStudentSession = (token: string) => { setStudentSession(token); try {
+      if (token) window.localStorage.setItem("ht-student-session", token); else window.localStorage.removeItem("ht-student-session"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
     if (token) { setStorefrontPreview(false, false); void queryClient.invalidateQueries({ queryKey: ["workspace"] }); const returnPath = consumeShareReturnTo();
       if (returnPath) navigatePublicRoute(returnPath); else { let redirected = false; try { const raw = window.sessionStorage.getItem("ht-pending-checkout");
-          const parsed = raw ? (JSON.parse(raw) as { returnTo?: string }) : null; if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
-            navigatePublicRoute(parsed.returnTo); redirected = true; } } catch {   }
+          const parsed = raw ? (safeParseJsonV605(raw) as { returnTo?: string }) : null; if (parsed?.returnTo && parsed.returnTo.startsWith("/")) {
+            navigatePublicRoute(parsed.returnTo); redirected = true; } } catch (_errV605) { recordHandledCatchV605(_errV605); }
         if (!redirected && !learnerCourseId && studentSectionForPath(window.location.pathname) === null) { navigatePublicRoute("/hoc/hom-nay"); } } } };
   useEffect(() => { try { const returnTo = new URLSearchParams(window.location.search).get("returnTo");
-      if (returnTo && returnTo.startsWith("/s/")) saveShareReturnTo(returnTo); } catch {   } }, []); useEffect(() => { const onCleared = () => {
+      if (returnTo && returnTo.startsWith("/s/")) saveShareReturnTo(returnTo); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); useEffect(() => { const onCleared = () => {
       setStudentSession(""); setStudentCode(""); setStorefrontPreview(false, false); }; window.addEventListener("ht-student-session-cleared", onCleared);
     return () => window.removeEventListener("ht-student-session-cleared", onCleared);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4085,20 +4092,20 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
     else if (studentSession || studentCode) syncAccountTheme({ kind: "student", accessCode: studentCode || undefined, sessionToken: studentSession || undefined });
     else if (workspace.data) syncAccountTheme(null); }, [workspace.data, studentSession, studentCode]); const onStudentLogout = () => {
     const token = studentSession; if (token) { void api.studentLogout({ sessionToken: token }).catch(() => undefined); }
-    onStudentCode(""); onStudentSession(""); try { window.history.replaceState({}, "", "/"); } catch {   } };
+    onStudentCode(""); onStudentSession(""); try { window.history.replaceState({}, "", "/"); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   const openCourseDetail = (id: number) => { setSelectedId(id); pushHistoryDetail({ kind: "course", id }); };
   const closeCourseDetail = () => { if (selectedId === null || !closeHistoryDetail({ kind: "course", id: selectedId })) setSelectedId(null); };
   const [studentShellCourse, setStudentShellCourse] = useState<{ courseId: number; lessonId?: number | null } | null>(null);
   const openLearnerCourse = (courseId: number, lessonId?: number) => { setLearnerLessonId(lessonId ?? null); setLearnerCourseId(courseId); pushHistoryDetail({ kind: "learner-course", id: courseId, lessonId: lessonId ?? null }); };
   const promoteToStudentShell = (courseId: number, lessonId?: number | null) => { setLearnerCourseId(null); setLearnerLessonId(null);
     setStudentShellCourse({ courseId, lessonId: lessonId ?? null }); try { window.history.replaceState({ studentSection: "classroom" }, "", "/hoc/tren-lop");
-    } catch {   } }; const [previewReturnCourseId, setPreviewReturnCourseId] = useState<number | null>(null);
+    } catch (_errV605) { recordHandledCatchV605(_errV605); } }; const [previewReturnCourseId, setPreviewReturnCourseId] = useState<number | null>(null);
   const openPreviewCourse = (courseId: number) => { setPreviewReturnCourseId(courseId); openLearnerCourse(courseId); }; const closeLearnerCourse = () => {
     if (previewReturnCourseId !== null) { setLearnerCourseId(null); setLearnerLessonId(null); setSelectedId(previewReturnCourseId); setPreviewReturnCourseId(null); setTeacherSection("studio"); return; }
     if (learnerCourseId === null || !closeHistoryDetail({ kind: "learner-course", id: learnerCourseId })) { setLearnerCourseId(null); setLearnerLessonId(null); }
   }; const [deleteCourseId, setDeleteCourseId] = useState<number | null>(null); const [copiedListCode, setCopiedListCode] = useState("");
   const copyListCode = async (text: string, key: string) => { if (!text) return;
-    try { await navigator.clipboard.writeText(text); setCopiedListCode(key); setTimeout(() => setCopiedListCode(""), 2500); return; } catch {   }
+    try { await navigator.clipboard.writeText(text); setCopiedListCode(key); scheduleManagedTimeoutV605(() => setCopiedListCode(""), 2500); return; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     toast.info("Chưa sao chép tự động được", "Hãy bấm vào mã lớp, chọn hết và sao chép bằng tay."); };
   const removeCourse = useMutation({ mutationFn: (id: number) => api.deleteCourse({ id }), onSuccess: () => { setDeleteCourseId(null); queryClient.invalidateQueries({ queryKey: ["workspace"] }); toast.success("Đã xóa khóa học", "Khóa học cùng các bài học của nó đã được gỡ."); }, onError: (error) => toast.fromError(error, "Không xóa được khóa học") });
   const cleanPublicRoute = publicRoutePath.replace(/\/+$/, "") || "/"; const dedicatedCheckoutCodeV36 = parseDedicatedCheckoutRouteV36(cleanPublicRoute);
@@ -4116,13 +4123,13 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
             sessionTokenProp={studentSession || undefined}
             onNavigate={navigatePublicRoute}
             onUnlockedSession={async (tok, cid) => { if (tok && tok !== studentSession) onStudentSession(tok); try {
-                window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { courseId: cid } })); } catch {}
+                window.dispatchEvent(new CustomEvent("ht-v4-lobby-refresh", { detail: { courseId: cid } })); } catch (_errV605) { recordHandledCatchV605(_errV605); }
               await Promise.all([queryClient.invalidateQueries({ queryKey: ["my-enrollments"] }), cid > 0
                   ? queryClient.invalidateQueries({ queryKey: ["course-learner", cid] })
                   : queryClient.invalidateQueries({ queryKey: ["course-learner"] }), queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
                 queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }), queryClient.invalidateQueries({ queryKey: ["workspace"] }),]);
               const hasActiveStudentAuth = Boolean(tok || studentSession || studentCode); if (hasActiveStudentAuth && cid > 0) { promoteToStudentShell(cid);
-              } else { navigatePublicRoute("/"); if (cid > 0) setTimeout(() => openLearnerCourse(cid), 150); } }}
+              } else { navigatePublicRoute("/"); if (cid > 0) scheduleManagedTimeoutV605(() => openLearnerCourse(cid), 150); } }}
           />
         </LazySlot>
         <SiteFooter />
@@ -4165,7 +4172,7 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
             onBackToStudentPortal={() => navigatePublicRoute("/")}
             onManageSkills={workspace.data?.isOwner ? () => { try { window.localStorage.setItem("ht-teacher-section", "bank-questions");
                 (window as unknown as { __htTeacherJumpPending?: { target: string; ts: number } }).__htTeacherJumpPending = { target: "bank-casio-skills", ts: Date.now() };
-              } catch {   }
+              } catch (_errV605) { recordHandledCatchV605(_errV605); }
               setTeacherSection("bank-questions"); setBankTab("casio-skills"); navigatePublicRoute("/ngan-hang"); } : undefined}
           />
           </LazySlot>
@@ -4203,6 +4210,7 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <PublicHeader
           onHome={() => navigatePublicRoute("/")}
+          onCourses={() => navigatePublicRoute("/bang-gia")}
           onLogin={(intent) => navigatePublicRoute(intent === "register" ? "/?auth=register" : "/?auth=login")}
           onLibrary={() => { navigatePublicRoute("/?library=1"); return true; }}
           onCasioLab={() => navigatePublicRoute("/luyen-bam-may")}
@@ -4342,9 +4350,10 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
       const hash = window.location.hash.replace(/^#\/?/, "");
       return hash.startsWith("teacher-register") || new URLSearchParams(hash).get("teacher-register") !== null; } catch { return false; } })();
   if (teacherRegister) return <div className="app-shell"><SafeAreaTopScrim backgroundColor="var(--bg)" /><TeacherRegistrationForm /></div>;
-  const studentLogin = (() => { try { const params = new URLSearchParams(window.location.search);
+  const studentLogin = (() => { if (cleanPublicRoute === "/dang-nhap") return true; try { const params = new URLSearchParams(window.location.search);
       if (params.get("login") || params.get("auth") === "login") return true; const hash = window.location.hash.replace(/^#\/?/, "");
       return new URLSearchParams(hash).get("login") !== null; } catch { return false; } })(); const studentRegister = (() => {
+    if (cleanPublicRoute === "/dang-ky") return true;
     try { return new URLSearchParams(window.location.search).get("auth") === "register"; } catch { return false; } })(); const teacherLogin = (() => { try {
       if (new URLSearchParams(window.location.search).get("teacher-login")) return true; const hash = window.location.hash.replace(/^#\/?/, "");
       return hash.startsWith("teacher-login") || new URLSearchParams(hash).get("teacher-login") !== null; } catch { return false; } })();
@@ -4355,11 +4364,11 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
         renderMathHtml={renderMathToHtmlString}
         apiCall={async (action, payload) => (api as any)[action]({ ...payload, sessionToken: studentSession || undefined, accessCode: studentCode || undefined,
           }) }
-        onExit={() => { let ret = ""; try { ret = window.sessionStorage.getItem("hghd_exam_return_url") || ""; } catch {}
+        onExit={() => { let ret = ""; try { ret = window.sessionStorage.getItem("hghd_exam_return_url") || ""; } catch (_errV605) { recordHandledCatchV605(_errV605); }
           window.location.assign(ret || "/hoc/tren-lop"); }}
       />); }
   const examToken = parseExamLinkToken(); if (examToken) { let savedExamReturnUrl = ""; try {
-      savedExamReturnUrl = window.sessionStorage.getItem("hghd_exam_return_url") || ""; } catch {}
+      savedExamReturnUrl = window.sessionStorage.getItem("hghd_exam_return_url") || ""; } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return (<div className="app-shell">
         <SafeAreaTopScrim backgroundColor="#F4F5F3" />
         {savedExamReturnUrl ? (<div
@@ -4368,7 +4377,7 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
           >
             <button
               type="button"
-              onClick={() => { try { window.sessionStorage.removeItem("hghd_exam_return_url"); } catch {}
+              onClick={() => { try { window.sessionStorage.removeItem("hghd_exam_return_url"); } catch (_errV605) { recordHandledCatchV605(_errV605); }
                 window.location.assign(savedExamReturnUrl); }}
               style={{ background: "#10b981", color: "#052e16", border: "none", borderRadius: 8, padding: "4px 11px", fontWeight: 800, fontSize: 12,
                 cursor: "pointer", }}
@@ -4471,7 +4480,7 @@ export function App() { const queryClient = useQueryClient(); useStorefrontUiCon
     : teacherSection === "scores" ? <TeacherScoresView />
     : teacherSection === "sales" ? <OrdersView paymentInstructions={data.paymentInstructions} />
     : isBankSection(teacherSection) ? <>{isTeacher && teacherSection === "matrices" ? <TeacherStartChecklist summary={teacherSummary} onCreateClass={() => pickTeacherSection("matrices")} onNavigate={pickTeacherSection} isTeacher /> : null}<QuestionBank variant={teacherSection === "matrices" ? "exams" : teacherSection === "teacher-videos" ? "videos" : "bank"} controlledTab={bankTab} isTeacher={isTeacher} onTabChange={(next) => { setBankTab(next);
-      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : (next === "questions" || next === "casio-skills") ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch {   } syncSectionUrl(mapped, next); }} /></>
+      const mapped: TeacherSection = next === "lessons" ? "bank-lessons" : (next === "questions" || next === "casio-skills") ? "bank-questions" : next === "videos" ? "teacher-videos" : "matrices"; setTeacherSection(mapped); try { window.localStorage.setItem("ht-teacher-section", mapped); } catch (_errV605) { recordHandledCatchV605(_errV605); } syncSectionUrl(mapped, next); }} /></>
     : teacherSection === "teachers" && !isTeacher ? <TeachersAdminPanel />
     : teacherSection === "feedback" ? <AdminFeedbackPanel isOwner={Boolean(data.isOwner)} />
     : teacherSection === "ai-settings" && !isTeacher ? <LazySlot><AiSettingsViewLazy /></LazySlot>

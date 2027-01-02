@@ -1,3 +1,4 @@
+import { recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"; import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api"; import { setActiveCasioShareContext, useCasioEnabled, type CasioModel, } from "./CasioDrawer";
 import { ShareFrameButton } from "./ShareFrameButton"; import { buildCasioCalculators, CasioKeyStrip, CasioStepsChips, resolveActiveCalculator,
@@ -84,6 +85,7 @@ export function CasioPracticeLab({ onBackHome, onOpenLibrary, editable = false, 
         openStudentPlusModal("Hôm nay em đã dùng hết lượt mở thử miễn phí bài hướng dẫn bấm máy Plus."); return; }
       toast.error(msg); }, }); const [model, setModelState] = useState<CasioModel>(() => getPreferredCasioModel());
   const setModel = useCallback((next: CasioModel) => { setModelState(next); setPreferredCasioModel(next); }, []);
+  const [vinacalCompat, setVinacalCompat] = useState(false);
   const [viewMode, setViewMode] = useState<"fit" | "scroll">("fit"); const [freePracticeMode, setFreePracticeMode] = useState<boolean>(false);
   const [activeCardId, setActiveCardId] = useState<string>(""); const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [videoOpenIds, setVideoOpenIds] = useState<Record<string, boolean>>({}); const [guidedCardId, setGuidedCardId] = useState<string>("");
@@ -91,8 +93,8 @@ export function CasioPracticeLab({ onBackHome, onOpenLibrary, editable = false, 
   const pendingReplayRef = useRef<{ cardId: string; model: CasioModel } | null>(null);
   const effectiveActiveId = cards.some((c) => c.id === activeCardId) ? activeCardId : (cards[0]?.id ?? "");
   const postToEmbedded = useCallback((msg: Record<string, unknown>) => { const win = iframeRef.current?.contentWindow; if (!win) return; try {
-      win.postMessage(msg, window.location.origin); } catch { } }, []); const syncEmbeddedViewport = useCallback((nextViewMode: "fit" | "scroll") => {
-      const fire = () => { try { window.dispatchEvent(new Event("resize")); } catch { }
+      win.postMessage(msg, window.location.origin); } catch (_errV605) { recordHandledCatchV605(_errV605); } }, []); const syncEmbeddedViewport = useCallback((nextViewMode: "fit" | "scroll") => {
+      const fire = () => { try { window.dispatchEvent(new Event("resize")); } catch (_errV605) { recordHandledCatchV605(_errV605); }
         postToEmbedded({ hocgihocdi: "setViewMode", mode: nextViewMode, zoom: 1, forceResize: true, }); };
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") { window.requestAnimationFrame(fire); } else { fire(); }
       window.setTimeout(() => { postToEmbedded({ hocgihocdi: "setViewMode", mode: nextViewMode, zoom: 1, forceResize: true, }); }, 180);
@@ -337,30 +339,30 @@ export function CasioPracticeLab({ onBackHome, onOpenLibrary, editable = false, 
               <button
                 type="button"
                 role="tab"
-                aria-selected={model === "580"}
-                className={model === "580" ? "active" : ""}
-                onClick={() => setModel("580")}
+                aria-selected={model === "580" && !vinacalCompat}
+                className={model === "580" && !vinacalCompat ? "active" : ""}
+                onClick={() => { setVinacalCompat(false); setModel("580"); }}
               >
                 fx-580VN X
               </button>
               <button
                 type="button"
                 role="tab"
-                aria-selected={model === "880"}
-                className={model === "880" ? "active" : ""}
-                onClick={() => setModel("880")}
+                aria-selected={model === "880" && !vinacalCompat}
+                className={model === "880" && !vinacalCompat ? "active" : ""}
+                onClick={() => { setVinacalCompat(false); setModel("880"); }}
               >
                 fx-880BTG
               </button>
               <button
                 type="button"
                 role="tab"
-                aria-selected={false}
-                aria-disabled="true"
-                disabled
-                title="Đang hoàn thiện bộ giả lập Vinacal 680EX Plus"
+                aria-selected={vinacalCompat}
+                className={vinacalCompat ? "active" : ""}
+                title="Chế độ tương thích tổ hợp phím Vinacal 680EX Plus (cùng chuẩn MENU với fx-580VN X)"
+                onClick={() => { setVinacalCompat(true); setModel("580"); }}
               >
-                Vinacal · Sắp có
+                Vinacal 680EX+
               </button>
             </div>
             <div className="casio-lab-stage-tools">
@@ -393,7 +395,9 @@ export function CasioPracticeLab({ onBackHome, onOpenLibrary, editable = false, 
               </button>
             </div>
             <small className="casio-vinacal-note">
-              Vinacal 680EX Plus đang khóa tạm để hoàn thiện giả lập — hiện hỗ trợ đầy đủ fx-580VN X &amp; fx-880BTG.
+              {vinacalCompat
+                ? "Đang bật chế độ Vinacal 680EX Plus (dùng hệ phím tương thích 1-1 với MENU ClassWiz fx-580VN X)."
+                : "Hỗ trợ đầy đủ fx-580VN X, fx-880BTG và chế độ tương thích phím Vinacal 680EX Plus."}
             </small>
           </div>
           {freePracticeMode ? (<div className="casio-lab-stage-now is-free-practice" role="status">
@@ -420,7 +424,7 @@ export function CasioPracticeLab({ onBackHome, onOpenLibrary, editable = false, 
               className="casio-lab-iframe"
               onLoad={() => { syncEmbeddedViewport(viewMode); const pending = pendingReplayRef.current; if (pending && pending.model === model) {
                   pendingReplayRef.current = null; const card = cards.find((c) => c.id === pending.cardId); if (card) {
-                    const keys = resolveCardKeys(card, model); window.setTimeout(() => sendHighlightToEmbedded(keys), 180); } } }}
+                    const keys = resolveCardKeys(card, model); scheduleManagedTimeoutV605(() => sendHighlightToEmbedded(keys), 180); } } }}
             />
           </div>
         </aside>
