@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm"; import { memoizeAsyncByDbGenV60, memoizeByDbGenV60 } from "./systemTurboKernelV60";
+import { sql } from "drizzle-orm";
+import { checkCommercialSolutionVideoLockedV603 } from "./v603ExamScoringAndPaywall"; import { memoizeAsyncByDbGenV60, memoizeByDbGenV60 } from "./systemTurboKernelV60";
 function viewerCacheScopeV60(v: VideoCatalogViewerContext): string {
   const cids = v.enrolledCourseIds?.size ? [...v.enrolledCourseIds].sort((a, b) => a - b).join(",") : "";
   return `${v.isOwner ? 1 : 0}:${v.teacherId ?? 0}:${v.studentId ?? 0}:${cids}`; }
@@ -171,8 +172,27 @@ function loadScopedCatalogEntriesUncachedV60(db: unknown, viewer: VideoCatalogVi
         `${r.title} ${summaryTrim} ${r.track} ${chapterTitle} ${lessonTitle ?? ""} ${gradeLabelOf(grade)} ${questionCode ?? ""} #${r.id}`,); entries.push({
         cardKey: `solution:${r.id}`, cardKind: "solution_video", id: Number(r.id), title: r.title, kind: normKind, grade, chapterTitle,
         chapterKey: stripDiacriticsLower(chapterTitle), lessonId: r.bank_lesson_id ? Number(r.bank_lesson_id) : null, lessonTitle, courseId: null,
-        courseTitle: null, examTrack, track: r.track, durationSec, visibility: vis, accessBadge: vis === "private" ? "🔒 Nội bộ GV" : "🌐 Công khai",
-        locked: false, casioCode: null, casioModel: null, casioAccessTier: "storefront", rawVideoBlobKey: r.video_blob_key, rawVideoUrl: r.video_url,
+        courseTitle: null, examTrack, track: r.track, durationSec, visibility: vis, ...(() => {
+          const pw = checkCommercialSolutionVideoLockedV603(db, {
+            videoId: Number(r.id),
+            kind: normKind,
+            track: r.track,
+            title: r.title,
+            bankQuestionId: bqId,
+            studentId: viewer.studentId,
+            isStaff,
+            enrolledCourseIds: viewer.enrolledCourseIds,
+          });
+          return {
+            accessBadge: vis === "private" ? "🔒 Nội bộ GV" : pw.badgeLabel || "🌐 Công khai",
+            locked: pw.locked,
+            casioCode: null,
+            casioModel: null,
+            casioAccessTier: "storefront" as const,
+            rawVideoBlobKey: pw.locked ? null : r.video_blob_key,
+            rawVideoUrl: pw.locked ? null : r.video_url,
+          };
+        })(),
         rawVideo580Url: null, rawVideo880Url: null, summary: summaryTrim.length > 260 ? `${summaryTrim.slice(0, 257)}…` : summaryTrim, bankQuestionId: bqId,
         questionCode, ownerId: Number(r.owner_id), canEdit: viewer.isOwner || (viewer.teacherId !== null && Number(r.owner_id) === viewer.teacherId),
         createdAtMs, sortOrder: 0, clipCount: 1, searchFolded, watched: watchedSet.has(Number(r.id)), completed: completedSet.has(Number(r.id)),

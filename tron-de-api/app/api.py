@@ -34,22 +34,53 @@ from . import storage
 
 router = APIRouter()
 
-_hits: dict[str, deque] = defaultdict(deque)
+_hits: dict[str, deque] = {}
 _hits_lock = asyncio.Lock()
-_pdf_lock = asyncio.Lock()
+_pdf_sem = asyncio.Semaphore(max(1, min(4, settings.workers)))
+_pdf_job_locks: dict[str, asyncio.Lock] = {}
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 
 
 def _find_soffice() -> Optional[str]:
     return shutil.which("libreoffice") or shutil.which("soffice")
 
 
+def _resolve_actor_id(request: Request) -> str:
+    tid = (request.headers.get("x-teacher-id") or "").strip()
+    if tid:
+        return tid[:64]
+    ck = (request.headers.get("x-client-key") or "").strip()
+    if ck:
+        return f"client:{ck[:64]}"
+    host = (request.client.host if request.client else "unknown") or "unknown"
+    return f"host:{host}"
+
+
+def _resolve_rate_bucket(request: Request) -> str:
+    host = (request.client.host if request.client else "unknown") or "unknown"
+    if host in _LOOPBACK_HOSTS:
+        tid = (request.headers.get("x-teacher-id") or "").strip()
+        ck = (request.headers.get("x-client-key") or "").strip()
+        xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if tid or ck or xff:
+            return f"{tid or '-'}:{ck or xff}"
+    return host
+
+
 async def _rate_limit(request: Request) -> None:
     if settings.rate_limit_per_min <= 0:
         return
-    ip = (request.client.host if request.client else "unknown") or "unknown"
+    bucket = _resolve_rate_bucket(request)
     now = time.time()
     async with _hits_lock:
-        q = _hits[ip]
+        if len(_hits) > 2048:
+            stale = [k for k, dq in _hits.items() if not dq or now - dq[-1] > 60]
+            for k in stale:
+                _hits.pop(k, None)
+        q = _hits.get(bucket)
+        if q is None:
+            q = deque()
+            _hits[bucket] = q
         while q and now - q[0] > 60:
             q.popleft()
         if len(q) >= settings.rate_limit_per_min:
@@ -60,13 +91,21 @@ async def _rate_limit(request: Request) -> None:
 async def _auth(
     request: Request,
     x_api_key: Annotated[Optional[str], Header(alias="X-API-Key")] = None,
-    api_key: Annotated[Optional[str], Query()] = None,
+    authorization: Annotated[Optional[str], Header(alias="Authorization")] = None,
 ) -> None:
-    if not settings.api_keys:
+    if "api_key" in request.query_params:
+        raise HTTPException(status_code=400, detail="Không truyền api_key trên URL query; chỉ dùng header X-API-Key.")
+    bearer = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+    key = (x_api_key or bearer or "").strip()
+    if settings.api_keys:
+        if key not in settings.api_keys:
+            raise HTTPException(status_code=401, detail="API key không hợp lệ. Truyền header X-API-Key.")
         return
-    key = x_api_key or api_key or ""
-    if key not in settings.api_keys:
-        raise HTTPException(status_code=401, detail="API key không hợp lệ. Truyền header X-API-Key.")
+    host = (request.client.host if request.client else "") or ""
+    if not settings.allow_public_unauth and host not in _LOOPBACK_HOSTS:
+        raise HTTPException(status_code=401, detail="Dịch vụ yêu cầu cấu hình TRONDE_API_KEYS cho truy cập ngoài loopback.")
 
 
 guard = [Depends(_rate_limit), Depends(_auth)]
@@ -145,6 +184,15 @@ async def _read_upload(file: UploadFile) -> bytes:
         raise HTTPException(status_code=400, detail="File không phải Word (.doc, .docx) hợp lệ.")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = z.infolist()
+            if len(infos) > 1500:
+                raise HTTPException(status_code=413, detail="File .docx chứa quá nhiều mục bên trong.")
+            max_uncomp = max(96 * 1024 * 1024, MAX_BYTES * 4)
+            total_uncomp = 0
+            for inf in infos:
+                if inf.file_size > 64 * 1024 * 1024 or total_uncomp + inf.file_size > max_uncomp:
+                    raise HTTPException(status_code=413, detail="Dung lượng giải nén của file .docx vượt ngưỡng an toàn (chống Zip-Bomb).")
+                total_uncomp += inf.file_size
             if "word/document.xml" not in z.namelist():
                 raise HTTPException(status_code=400, detail="File .docx thiếu nội dung word/document.xml.")
     except zipfile.BadZipFile:
@@ -350,6 +398,7 @@ async def analyze(file: Annotated[UploadFile, File(description="File .docx cần
 
 @router.post("/api/v1/shuffle", dependencies=guard, tags=["Đề thi"])
 async def shuffle(
+    request: Request,
     file: Annotated[UploadFile, File(description="File .docx đề gốc")],
     num_versions: Annotated[int, Form(ge=1, description="Số mã đề cần tạo")] = 1,
     seed: Annotated[Optional[int], Form(description="Seed để tái lập kết quả")] = None,
@@ -378,6 +427,7 @@ async def shuffle(
     job = storage.create_job(
         filename=file.filename,
         source=data,
+        owner_id=_resolve_actor_id(request),
         options={
             "num_versions": num_versions,
             "seed": base_seed,
@@ -484,22 +534,30 @@ async def shuffle(
         raise HTTPException(status_code=500, detail=f"Lỗi xử lý: {type(e).__name__}: {e}")
 
 
-@router.get("/api/v1/jobs", dependencies=guard, tags=["Job"])
-async def list_jobs(limit: int = 50):
-    return {"jobs": storage.list_jobs(limit=min(limit, 200))}
-
-
-@router.get("/api/v1/jobs/{job_id}", dependencies=guard, tags=["Job"])
-async def get_job(job_id: str):
+def _require_job_access(request: Request, job_id: str) -> dict:
     meta = storage.get_job(job_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Không tìm thấy job.")
+    actor = _resolve_actor_id(request)
+    if not storage.can_access_job(meta, actor):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập job của giáo viên khác.")
     return meta
 
 
+@router.get("/api/v1/jobs", dependencies=guard, tags=["Job"])
+async def list_jobs(request: Request, limit: int = 50):
+    return {"jobs": storage.list_jobs(limit=min(limit, 200), actor_id=_resolve_actor_id(request))}
+
+
+@router.get("/api/v1/jobs/{job_id}", dependencies=guard, tags=["Job"])
+async def get_job(request: Request, job_id: str):
+    return _require_job_access(request, job_id)
+
+
 @router.get("/api/v1/jobs/{job_id}/preview/{name}", dependencies=guard, tags=["Job"])
-async def preview_pdf(job_id: str, name: str):
+async def preview_pdf(request: Request, job_id: str, name: str):
     """Xuất và cache bản xem trước PDF từ file .docx trong job để hiển thị trực tiếp trên trình duyệt."""
+    _require_job_access(request, job_id)
     safe_stem = Path(name).stem
     if not safe_stem or safe_stem in (".", ".."):
         raise HTTPException(status_code=404, detail="Tên file không hợp lệ.")
@@ -513,14 +571,22 @@ async def preview_pdf(job_id: str, name: str):
     cached = storage.file_path(job_id, pdf_name)
     if not cached:
         out_pdf = docx_path.parent / pdf_name
-        async with _pdf_lock:
-            cached = storage.file_path(job_id, pdf_name)
-            if not cached:
-                try:
-                    await asyncio.to_thread(_convert_docx_to_pdf_sync, docx_path, out_pdf)
-                except Exception as e:  # noqa: BLE001
-                    raise HTTPException(status_code=500, detail=f"Không tạo được bản xem trước PDF: {e}")
-                cached = out_pdf
+        lock_key = f"{job_id}:{pdf_name}"
+        file_lock = _pdf_job_locks.setdefault(lock_key, asyncio.Lock())
+        try:
+            async with file_lock:
+                cached = storage.file_path(job_id, pdf_name)
+                if not cached:
+                    async with _pdf_sem:
+                        try:
+                            await asyncio.to_thread(_convert_docx_to_pdf_sync, docx_path, out_pdf)
+                        except Exception as e:  # noqa: BLE001
+                            raise HTTPException(status_code=500, detail=f"Không tạo được bản xem trước PDF: {e}")
+                    storage.register_existing_file(job_id, pdf_name, kind="pdf_preview")
+                    cached = out_pdf
+        finally:
+            if not file_lock.locked():
+                _pdf_job_locks.pop(lock_key, None)
 
     return FileResponse(
         cached,
@@ -530,7 +596,8 @@ async def preview_pdf(job_id: str, name: str):
 
 
 @router.get("/api/v1/jobs/{job_id}/files/{name}", dependencies=guard, tags=["Job"])
-async def download(job_id: str, name: str):
+async def download(request: Request, job_id: str, name: str):
+    _require_job_access(request, job_id)
     path = storage.file_path(job_id, name)
     if not path:
         raise HTTPException(status_code=404, detail="Không tìm thấy file.")
@@ -549,7 +616,8 @@ async def download(job_id: str, name: str):
 
 
 @router.delete("/api/v1/jobs/{job_id}", dependencies=guard, tags=["Job"])
-async def delete_job(job_id: str):
+async def delete_job(request: Request, job_id: str):
+    _require_job_access(request, job_id)
     ok = storage.delete_job(job_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Không tìm thấy job.")

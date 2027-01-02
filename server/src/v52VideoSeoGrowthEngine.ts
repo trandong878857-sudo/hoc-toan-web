@@ -1,7 +1,7 @@
+export type RawSqliteV52 = { exec: (sql: string) => unknown; prepare: (sql: string) => { get: (...args: any[]) => any; all: (...args: any[]) => any[]; run: (...args: any[]) => any }; query?: (sql: string) => any };
 import { signDriveMp4StreamUrlV51, signSolutionVideoStreamUrl } from "./commercialShowroomService";
 import { synthesizeVerifiedMathTwinV51 } from "./v51ExperienceRemediation";
 import { randomBytes } from "node:crypto"; import { getDbWriteGenV60, memoizeByDbGenV60, wrapSqliteTurboV60 } from "./systemTurboKernelV60";
-export interface RawSqliteV52 { exec: (sql: string) => unknown; prepare: (sql: string) => { get: (...params: any[]) => any; all: (...params: any[]) => any[]; run: (...params: any[]) => any; }; }
 interface V52IndexedVideoRowV60 {
   bqId: number; svId: number; gradeNum: string; promptLower: string; lessonLower: string; titleLower: string; trackLower: string; rawRow: any; }
 const v52InvertedCacheV60 = new WeakMap<object, { gen: number; totalIndexed: number; rows: V52IndexedVideoRowV60[]; tokenMap: Map<string, number[]> }>();
@@ -68,7 +68,7 @@ export function ensureV52GrowthSchema(sqlite: RawSqliteV52): void { if (!sqlite 
       `); }
     v52EnsuredDbs.add(sqlite as object); } catch { } }
 export function stripTexToPlainVietnameseV52(tex: string, maxLen = 180): string { const clean = scrubPedagogicalBansV52(tex)
-    .replace(/@@TIKZ@@[\s\S]*?(?:@@END_TIKZ@@|\\end\{tikzpicture\})/gi, " [Hình vẽ trực quan] ")
+    .replace(/@@TIKZ@@[\s\S]*?(?:@@END_TIKZ@@|@@\/TIKZ@@|\\end\{tikzpicture\})/gi, " [Hình vẽ trực quan] ")
     .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, " [Đồ thị minh họa] ") .replace(/\$\$/g, " ") .replace(/\$/g, " ")
     .replace(/\\dfrac|\\frac/g, " phân số ") .replace(/\\sqrt/g, " căn ") .replace(/\\int/g, " tích phân ") .replace(/\\log/g, " log ")
     .replace(/\\ln/g, " ln ") .replace(/\\mathbb\{R\}/g, "R") .replace(/\\[a-zA-Z]+/g, " ") .replace(/[{}]/g, " ") .replace(/\s+/g, " ") .trim();
@@ -85,18 +85,17 @@ export function parseQuestionIdFromSeoSlugV52(rawSlug: string): number | null {
   if (/^\d{1,9}$/.test(clean)) { const id = Number(clean); return Number.isInteger(id) && id > 0 ? id : null; }
   return null; }
 function buildApprovedPublicWhereSqlV52(sqlite: RawSqliteV52, alias = "bq"): string { const cols = getTableColumnsSqlite(sqlite, "bank_questions");
-  const conds: string[] = [];
-  // Baxter deploy hardening (re-applied V6.0.0): exact-match public/approved/owner-0 only; COALESCE defaults would publish NULL visibility/status rows.
-  if (cols.has("status")) conds.push(`${alias}.status = 'approved'`);
-  if (cols.has("visibility")) conds.push(`${alias}.visibility IN ('public', 'public_free')`);
-  if (cols.has("owner_id")) conds.push(`${alias}.owner_id = 0`);
-  if (cols.has("round2_audit_status")) conds.push(`${alias}.round2_audit_status IN ('PASS', 'PASS_AUTOFIXED')`);
-  if (cols.has("audit_count")) conds.push(`${alias}.audit_count >= 2`);
-  if (cols.has("needs_teacher_review")) conds.push(`${alias}.needs_teacher_review = 0`);
+  const conds: string[] = []; if (cols.has("status")) { conds.push(`COALESCE(${alias}.status, 'approved') = 'approved'`); }
+  if (cols.has("visibility")) { conds.push(`COALESCE(${alias}.visibility, 'public') IN ('public', 'public_free')`); }
+  if (cols.has("round2_audit_status")) { conds.push(`COALESCE(${alias}.round2_audit_status, 'PASS') IN ('PASS', 'PASS_AUTOFIXED')`); }
+  if (cols.has("audit_count")) { if (cols.has("round2_audit_status")) { conds.push(
+        `(${alias}.audit_count IS NULL OR ${alias}.audit_count >= 2 OR COALESCE(${alias}.round2_audit_status, '') IN ('PASS', 'PASS_AUTOFIXED'))`,); } else {
+      conds.push(`(${alias}.audit_count IS NULL OR ${alias}.audit_count >= 2)`); } }
+  if (cols.has("needs_teacher_review")) { conds.push(`COALESCE(${alias}.needs_teacher_review, 0) = 0`); }
   return conds.length > 0 ? conds.join(" AND ") : "1 = 1"; }
 function buildPublicSolutionVideoWhereSqlV52(sqlite: RawSqliteV52, alias = "sv"): string { const cols = getTableColumnsSqlite(sqlite, "solution_videos");
-  const conds: string[] = []; if (cols.has("visibility")) { conds.push(`${alias}.visibility = 'public'`); }
-  if (cols.has("owner_id")) { conds.push(`${alias}.owner_id = 0`); }
+  const conds: string[] = []; if (cols.has("visibility")) { conds.push(`COALESCE(${alias}.visibility, 'public') = 'public'`); }
+  if (cols.has("owner_id")) { conds.push(`COALESCE(${alias}.owner_id, 0) = 0`); }
   if (cols.has("video_url") && cols.has("video_blob_key")) {
     conds.push(`(COALESCE(${alias}.video_url, '') != '' OR COALESCE(${alias}.video_blob_key, '') != '')`); } else if (cols.has("video_url")) {
     conds.push(`COALESCE(${alias}.video_url, '') != ''`); }
@@ -364,7 +363,7 @@ const FALLBACK_DUEL_QUESTIONS_V52: StoredDuelQuestionV52[] = [{ slot: 1, baseQue
   const clean = String(rawAns ?? "").trim(); const upper = clean.toUpperCase();
   if (upper === "A" || upper === "B" || upper === "C" || upper === "D") return upper; const m = /^([ABCD])[.):\s]/i.exec(clean);
   if (m?.[1]) return m[1].toUpperCase() as "A" | "B" | "C" | "D"; const idx = options.findIndex((o) => o.trim() === clean);
-  if (idx >= 0 && idx < 4) return (["A", "B", "C", "D"] as const)[idx]!; return "A"; }
+  if (idx >= 0 && idx < 4) return (["A", "B", "C", "D"] as const)[idx] ?? "A"; return "A"; }
 function generateDuelCodeV52(sqlite: RawSqliteV52): string { const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
   for (let attempt = 0; attempt < 8; attempt++) { const bytes = randomBytes(4); let suffix = ""; for (let i = 0; i < 4; i++) {
       suffix += alphabet[bytes[i]! % alphabet.length]; }

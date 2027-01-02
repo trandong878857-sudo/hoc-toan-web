@@ -48,11 +48,12 @@ export function normalizeSchoolYearKey(raw: string): string { const text = (raw 
   if (single) return single[1]!; return text.replace(/\s+/g, ""); }
 export function schoolYearSortNumber(raw: string): number { const norm = normalizeSchoolYearKey(raw); const m = norm.match(/^(20\d{2})-(20\d{2})$/);
   if (m) return Number(m[1]) * 10000 + Number(m[2]); const s = norm.match(/^(20\d{2})$/); if (s) return Number(s[1]) * 10000; return 0; }
-export type CanonicalSchoolTerm = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA" | ""; export function inferCanonicalExamTerm(title: string,
+export type CanonicalSchoolTerm = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA" | "VSAT" | ""; export function inferCanonicalExamTerm(title: string,
   examType: string, inferredTerm?: string | null,): CanonicalSchoolTerm { const combined = stripVietnameseDiacritics(`${examType ?? ""} ${title ?? ""}`)
     .toLowerCase() .replace(/[^a-z0-9]+/g, " "); if (/\b(h sca|hsca)\b/.test(combined) || combined.includes("chuyen biet")) { return "HSCA"; }
+  if (/\b(v sat|vsat)\b/.test(combined) || combined.includes("danh gia dau vao")) { return "VSAT"; }
   const direct = (inferredTerm ?? "").trim().toUpperCase(); if (direct === "GK1" || direct === "HK1" || direct === "GK2" || direct === "HK2" ||
-    direct === "THPT" || direct === "VACT" || direct === "HSCA") { return direct; }
+    direct === "THPT" || direct === "VACT" || direct === "HSCA" || direct === "VSAT") { return direct; }
   if (/\b(v act|vact|dgnl|danh gia nang luc|tsa)\b/.test(combined)) { return "VACT"; }
   if (/\b(gk1|ghk1|giua hoc ki 1|giua hoc ky 1|giua hoc ki i|giua hoc ky i|giua ki 1|giua ky 1|giua ki i|giua ky i|giua hk1|giua hki)\b/.test(combined,)) {
     return "GK1"; }
@@ -68,7 +69,7 @@ export type CanonicalSchoolTerm = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT
   return ""; }
 export type CanonicalExamTypeGroup = | Exclude<CanonicalSchoolTerm, ""> | "SAT" | "DRILL" | "unclassified";
 export const CANONICAL_EXAM_TYPE_LABEL_BY_GROUP: Record<CanonicalExamTypeGroup, string> = { GK1: "Giữa học kỳ I", HK1: "Cuối học kỳ I", GK2: "Giữa học kỳ II",
-  HK2: "Cuối học kỳ II", THPT: "Thi thử Tốt nghiệp THPT", VACT: "Đánh giá năng lực (V-ACT)", HSCA: "ĐGNL chuyên biệt (H-SCA)", SAT: "Digital SAT",
+  HK2: "Cuối học kỳ II", THPT: "Thi thử Tốt nghiệp THPT", VACT: "Đánh giá năng lực (V-ACT)", HSCA: "ĐGNL chuyên biệt (H-SCA)", VSAT: "Đánh giá đầu vào ĐH (V-SAT)", SAT: "Digital SAT",
   DRILL: "Rèn luyện theo bài", unclassified: "Chưa phân loại", }; export function stripSchoolNameNoiseForExamTaxonomy(folded: string): string {
   if (!folded) return ""; return folded
     .replace(/\b(?:cum\s+)?(?:truong\s+)?(?:thcs\s+(?:va\s+)?)?thpt\s+(?:chuyen\s+)?(?!quoc\s+gia\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,3}/g, " ")
@@ -77,6 +78,7 @@ function foldExamTaxonomyText(raw: string): string { return stripVietnameseDiacr
     .replace(/\s+/g, " "); }
 function detectStrictGroupFromExamTypeField(foldedType: string): CanonicalExamTypeGroup { if (!foldedType) return "unclassified";
   if (/\b(h sca|hsca)\b/.test(foldedType) || foldedType.includes("chuyen biet")) return "HSCA";
+  if (/\b(v sat|vsat)\b/.test(foldedType) || foldedType.includes("danh gia dau vao")) return "VSAT";
   if (/\b(digital sat|sat math)\b/.test(foldedType) || /^sat\b|\bsat$/.test(foldedType)) return "SAT";
   if (foldedType.includes("ren luyen") || foldedType === "drill") return "DRILL"; if (
     /\b(gk2|ghk2|midterm 2|giua hk2|giua ki 2|giua ky 2|giua ki ii|giua ky ii|giua hoc ky ii|giua hoc ki ii|giua hoc ky 2|giua hoc ki 2)\b/.test(foldedType,)
@@ -101,11 +103,11 @@ export function inferLegacyExamGroupFromTitleForRemediation(title: string, examT
 export function canonicalExamTypeGroup(_title: string, examType: string, _inferredTerm?: string | null,): CanonicalExamTypeGroup {
   const rawType = String(examType ?? "").trim(); if (!rawType) return "unclassified"; if (rawType.startsWith("TERM:")) {
     const code = rawType.slice(5).trim().toUpperCase(); if (code === "UNCLASSIFIED") return "unclassified";
-    if (["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "SAT", "DRILL"].includes(code)) { return code as CanonicalExamTypeGroup; }
+    if (["GK1", "HK1", "GK2", "HK2", "THPT", "VACT", "HSCA", "VSAT", "SAT", "DRILL"].includes(code)) { return code as CanonicalExamTypeGroup; }
     return "unclassified"; }
   return detectStrictGroupFromExamTypeField(foldExamTaxonomyText(rawType)); }
 export function termOrderRank(term: CanonicalSchoolTerm): number { switch (term) { case "GK1": return 1; case "HK1": return 2; case "GK2": return 3; case "HK2":
-      return 4; case "THPT": return 5; case "VACT": return 6; case "HSCA": return 7; default: return 99; } }
+      return 4; case "THPT": return 5; case "VACT": return 6; case "HSCA": return 7; case "VSAT": return 8; default: return 99; } }
 export function matchesStrictLibraryFilter(params: { rowProvince: string; rowSchool: string; rowSchoolYear: string; rowExamType: string; rowTitle: string;
   rowGrade: string | null; inferredTerm?: string | null; filterProvince?: string; filterSchool?: string; filterSchoolYear?: string; filterExamType?: string;
   filterGrade?: string; }): boolean { const fProv = (params.filterProvince ?? "").trim(); if (fProv) { const rProvTrim = (params.rowProvince ?? "").trim();

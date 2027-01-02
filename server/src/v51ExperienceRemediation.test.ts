@@ -189,14 +189,14 @@ describe("V5.1.0 Experience Remediation Suite (loi-trai-nghiem-9.docx)", () => {
       courseId: tnMeta.course_id,
       ownerPreview: true,
     });
-    const titles = (room.step1Lecture!.relatedVideos ?? []).map((v: any) => String(v.title));
+    const titles = (room.step1Lecture?.relatedVideos ?? []).map((v: any) => String(v.title));
     expect(titles.length).toBeGreaterThanOrEqual(3);
     for (const t of titles) {
       expect(t.includes("Phần 1/3: Phần 1/3:")).toBe(false);
       expect(/CK1/i.test(t)).toBe(false);
     }
     // Every video URL is HMAC-signed so cookie-less Android ExoPlayer plays Parts 2/3 & 3/3 cleanly
-    for (const v of room.step1Lecture!.relatedVideos ?? []) {
+    for (const v of room.step1Lecture?.relatedVideos ?? []) {
       expect(String(v.videoUrl)).toContain("sig=");
     }
   });

@@ -8,7 +8,7 @@ export class BoundedLruV60<V> { private readonly map = new Map<string, V>(); con
   get size(): number { return this.map.size; } }
 const wrappedSqlites = new WeakSet<object>(); const sqliteWriteGen = new WeakMap<object, number>(); const sqliteIdMap = new WeakMap<object, number>();
 let nextSqliteInstanceId = 1; const MUTATING_SQL_RE =
-  /^\s*(?:\/\*[\s\S]*?\*\/\s*|--[^\n]*\n\s*)*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|UPSERT|TRUNCATE|REINDEX|VACUUM)\b|\bRETURNING\b/i;
+  /^\s*(?:\/\*[\s\S]*?\*\/\s*|--[^\n]*\n\s*)*(?:(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|UPSERT|TRUNCATE|REINDEX|VACUUM)\b|WITH\b[\s\S]*?\b(?:INSERT|UPDATE|DELETE|REPLACE|UPSERT)\b)|\bRETURNING\b/i;
 export function isMutatingSqlV60(sqlText: string): boolean { return MUTATING_SQL_RE.test(sqlText); }
 export function extractRawSqliteV60(dbOrSqlite: unknown): any | null { if (!dbOrSqlite || typeof dbOrSqlite !== "object") return null;
   const anyObj = dbOrSqlite as any; if (typeof anyObj.prepare === "function" && typeof anyObj.exec === "function") return anyObj;
@@ -74,27 +74,56 @@ const PURE_READ_PREFIX_RE = /^(?:list|get|count|search|query|fetch|load|preview|
   /(?:OrCreate|OrStart|OrInit|Otp|Login|Logout|Verify|Auth|Session|Nonce|Random|Quota|Consume|Redeem|Webhook|Ipn|Fulfill|Transfer|Checkout|Mutat|Update|Delete|Create|Save|Submit|Record|Grant|Revoke|Mark|Toggle|Sync|Upload|Unlock|Pause|Resume|Join|Approve|Reject|Assign|Build|Generate|Shuffle|Convert|Compile|Ai|Chat|Ask|Start|Attempt|Heartbeat|Ping|Track|Telemetry)/i;
 export function isPureReadActionNameV60(actionName: string): boolean { if (!actionName || !PURE_READ_PREFIX_RE.test(actionName)) return false;
   return !NON_CACHEABLE_ACTION_RE.test(actionName); }
-type ActionCacheEntryV60 = { gen: number; expiresAt: number; jsonText: string; }; const actionResultCacheV60 = new BoundedLruV60<ActionCacheEntryV60>(4096);
+type ActionCacheEntryV60 = { gen: number; expiresAt: number; jsonText: string; value?: unknown; }; const actionResultCacheV60 = new BoundedLruV60<ActionCacheEntryV60>(4096);
 export function clearAllTurboCachesV60(): void { actionResultCacheV60.clear(); for (const lru of namespaceCaches.values()) lru.clear(); }
-function resolveCtxRawSqlite(ctx: any): any | null { try { if (!ctx || typeof ctx.db !== "function") return null; return extractRawSqliteV60(ctx.db());
-  } catch { return null; } }
-export function buildActionCacheKeyV60(rawSqlite: any, isOwner: boolean, actionName: string, args: unknown,): string {
-  const dbId = getSqliteInstanceIdV60(rawSqlite); return `${dbId}:${isOwner ? "1" : "0"}:${actionName}:${JSON.stringify(args ?? {})}`; }
-export function lookupCachedActionJsonV60(rawSqlite: any, isOwner: boolean, actionName: string, args: unknown,): string | null {
+function resolveCtxRawSqlite(ctx: any): any | null {
+  if (!ctx || typeof ctx !== "object") return null;
+  if (ctx.__v60RawSqlite !== undefined) return ctx.__v60RawSqlite;
+  try {
+    const raw = ctx.sqlite ? extractRawSqliteV60(ctx.sqlite) : typeof ctx.db === "function" ? extractRawSqliteV60(ctx.db()) : null;
+    ctx.__v60RawSqlite = raw;
+    return raw;
+  } catch { return null; }
+}
+function deriveViewerScopeV60(isOwner: boolean, viewerOrScope?: unknown, args?: unknown): string {
+  if (isOwner) return "owner";
+  if (typeof viewerOrScope === "string" && viewerOrScope) return viewerOrScope;
+  const v = viewerOrScope && typeof viewerOrScope === "object" ? (viewerOrScope as Record<string, unknown>) : null;
+  if (v) {
+    if (v.teacherId != null) return `t:${v.teacherId}`;
+    if (v.studentId != null) return `s:${v.studentId}`;
+    if (v.id != null) return `u:${v.id}`;
+  }
+  const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
+  if (a) {
+    if (typeof a.teacherToken === "string" && a.teacherToken) return `tt:${a.teacherToken.slice(0, 24)}`;
+    if (typeof a.sessionToken === "string" && a.sessionToken) return `st:${a.sessionToken.slice(0, 24)}`;
+    if (typeof a.accessCode === "string" && a.accessCode) return `ac:${a.accessCode}`;
+  }
+  return "anon";
+}
+export function buildActionCacheKeyV60(rawSqlite: any, isOwner: boolean, actionName: string, args: unknown, viewerScope?: unknown): string {
+  const dbId = getSqliteInstanceIdV60(rawSqlite); const scope = deriveViewerScopeV60(isOwner, viewerScope, args);
+  return `${dbId}:${isOwner ? "1" : "0"}:${scope}:${actionName}:${JSON.stringify(args ?? {})}`; }
+export function lookupCachedActionJsonV60(rawSqlite: any, isOwner: boolean, actionName: string, args: unknown, viewerScope?: unknown): string | null {
   if (!rawSqlite || !isPureReadActionNameV60(actionName)) return null; wrapSqliteTurboV60(rawSqlite); const gen = getDbWriteGenV60(rawSqlite);
-  const key = buildActionCacheKeyV60(rawSqlite, isOwner, actionName, args); const hit = actionResultCacheV60.get(key);
+  const key = buildActionCacheKeyV60(rawSqlite, isOwner, actionName, args, viewerScope); const hit = actionResultCacheV60.get(key);
   if (hit && hit.gen === gen && hit.expiresAt > Date.now()) return hit.jsonText; return null; }
 export function storeCachedActionJsonV60(rawSqlite: any, genAtStart: number, isOwner: boolean, actionName: string, args: unknown, value: unknown,
-  ttlMs = 30_000,): string | null { if (!rawSqlite || !isPureReadActionNameV60(actionName)) return null;
+  ttlMs = 30_000, viewerScope?: unknown): string | null { if (!rawSqlite || !isPureReadActionNameV60(actionName)) return null;
   if (getDbWriteGenV60(rawSqlite) !== genAtStart) return null; try { const jsonText = JSON.stringify(value);
-    if (typeof jsonText !== "string" || jsonText.length > 4_194_304) return null; const key = buildActionCacheKeyV60(rawSqlite, isOwner, actionName, args);
-    actionResultCacheV60.set(key, { gen: genAtStart, expiresAt: Date.now() + ttlMs, jsonText, }); return jsonText; } catch { return null; } }
+    if (typeof jsonText !== "string" || jsonText.length > 4_194_304) return null; const key = buildActionCacheKeyV60(rawSqlite, isOwner, actionName, args, viewerScope);
+    actionResultCacheV60.set(key, { gen: genAtStart, expiresAt: Date.now() + ttlMs, jsonText, value, }); return jsonText; } catch { return null; } }
 export function instrumentActionsModuleTurboV60<T extends Record<string, any>>(actions: T): T { for (const [name, def] of Object.entries(actions)) {
     if (!def || typeof def !== "object" || typeof def.handler !== "function" || def.__v60Instrumented) continue; const origHandler = def.handler;
     const pureRead = isPureReadActionNameV60(name); def.handler = async (ctx: any, args: any) => { const rawSqlite = resolveCtxRawSqlite(ctx);
       if (rawSqlite) wrapSqliteTurboV60(rawSqlite); if (!pureRead || !rawSqlite) { const res = await origHandler(ctx, args);
         if (rawSqlite && !pureRead) bumpDbWriteGenV60(rawSqlite); return res; }
-      const isOwner = Boolean(ctx?.viewer?.isOwner); const cachedJson = lookupCachedActionJsonV60(rawSqlite, isOwner, name, args);
-      if (cachedJson !== null) return JSON.parse(cachedJson); const res = await origHandler(ctx, args); const genAfter = getDbWriteGenV60(rawSqlite);
-      storeCachedActionJsonV60(rawSqlite, genAfter, isOwner, name, args, res); return res; }; def.__v60Instrumented = true; }
+      const isOwner = Boolean(ctx?.viewer?.isOwner); const viewerScope = deriveViewerScopeV60(isOwner, ctx?.viewer, args);
+      const genBefore = getDbWriteGenV60(rawSqlite);
+      const cacheKey = buildActionCacheKeyV60(rawSqlite, isOwner, name, args, viewerScope);
+      const hit = actionResultCacheV60.get(cacheKey);
+      if (hit && hit.gen === genBefore && hit.expiresAt > Date.now()) { return hit.value !== undefined ? hit.value : JSON.parse(hit.jsonText); }
+      const res = await origHandler(ctx, args);
+      storeCachedActionJsonV60(rawSqlite, genBefore, isOwner, name, args, res, 30_000, viewerScope); return res; }; def.__v60Instrumented = true; }
   return actions; }

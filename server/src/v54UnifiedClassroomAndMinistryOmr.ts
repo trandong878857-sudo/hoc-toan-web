@@ -101,7 +101,7 @@ export function createClassroomQrSheetV54(sqlite: RawSqliteV52, input: {
   stmt(sqlite, "INSERT OR REPLACE INTO classroom_qr_controls_v54 (code, owner_teacher_id, teacher_manage_token, subject_code, lock_mode, unlock_at_ms, teacher_is_pro, version_map_json, items_v54_json, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(upCode, ownerTeacherId, teacherManageToken, subjectCode, lockMode, lockMode === "SCHEDULED" ? effectiveUnlockAtMs : 0, input.teacherIsPro ? 1 : 0, JSON.stringify(input.versionPermutations ?? {}), JSON.stringify(normalizedItems), now);
   ctx.sheetCache.delete(upCode); return { ...baseSheet, lockMode, unlocked: lockMode === "OPEN", subjectCode, ownerTeacherId, teacherManageToken,
-    ministrySheetUrl: `/api/v54/ministry-sheet/${baseSheet.code}`, excelExportUrl: `/api/v54/exam-qr/${baseSheet.code}/export.xlsx`, }; }
+    ministrySheetUrl: `/api/v54/ministry-sheet/${baseSheet.code}`, excelExportUrl: `/api/v54/exam-qr/${baseSheet.code}/export.xlsx?teacherManageToken=${encodeURIComponent(teacherManageToken)}`, }; }
 export function setClassroomQrLockModeV54(sqlite: RawSqliteV52, codeRaw: string,
   input: { teacherManageToken: string; lockMode: QrLockModeV54; unlockAtMs?: number }, nowMs = Date.now(),) {
   const ctx = getCtx(sqlite), code = String(codeRaw ?? "").trim().toUpperCase();
@@ -179,9 +179,14 @@ export function submitClassroomQrAnswersV54(sqlite: RawSqliteV52, codeRaw: strin
       if (normPicked) answeredCount++;
       if (normPicked && normPicked === normalizeShortAnswerMinistryV54(String(t.answerText ?? ""))) part3Score += t.points ?? (subjectCode === "TOAN" ? 0.5 : 0.25);
       else wrongSet.add(rootIdx); } }
+  const sheetLockMode: QrLockModeV54 = ctrl ? (String(ctrl.lock_mode) as QrLockModeV54) : "SCHEDULED";
+  const hasEssayNote = Boolean(String(input.answers.essayNote ?? "").trim() || input.answers.essayImageAttached);
+  if (sheetLockMode === "SUBMIT_TO_REVEAL" && items.length > 0 && answeredCount === 0 && !hasEssayNote) {
+    return { ok: false as const, status: 400, error: "Em vui lòng làm ít nhất 1 câu trước khi nộp bài để xem đáp án." };
+  }
   const essayScore = typeof input.answers.essayPreliminaryScore === "number" && Number.isFinite(input.answers.essayPreliminaryScore)
     ? Math.max(0, Math.min(10, Number(input.answers.essayPreliminaryScore))) : 0;
-  const totalScore = Math.round((part1Score + part2Score + part3Score + essayScore) * 100) / 100;
+  const totalScore = Math.min(10, Math.round((part1Score + part2Score + part3Score + essayScore) * 100) / 100);
   const elapsedSec = Math.max(0, Math.round(Number(input.elapsedSec ?? 0)));
   const fastSubmitFlag = elapsedSec > 0 && elapsedSec < 45 && answeredCount >= 3 ? 1 : 0; const wrongArr = [...wrongSet], receiptCode = makeToken("RCPT_", 6);
   const sharedDeviceFlag = stmt(sqlite, "SELECT 1 AS hit FROM classroom_qr_submissions_v54 WHERE code = ? AND device_session_id = ? AND LOWER(student_name) != LOWER(?) LIMIT 1").get(upCode, deviceSessionId, studentName) ? 1 : 0;
@@ -296,8 +301,14 @@ const XLSX_RELS = encUtf8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"
 const XLSX_WB = encUtf8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="So_Diem_Lop" sheetId="1" r:id="rId1"/><sheet name="Thong_Ke_Cau_Goc" sheetId="2" r:id="rId2"/></sheets></workbook>`);
 const XLSX_WB_RELS = encUtf8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
 const XLSX_STYLES = encUtf8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/></cellXfs></styleSheet>`);
-export function exportTeacherClassroomGradebookXlsxV54(sqlite: RawSqliteV52, codeRaw: string): Uint8Array | null {
-  const rep = getTeacherClassroomPostScanReportV54(sqlite, codeRaw, { forceProPreview: true }); if (!rep) return null; const f = rep.funnel4Stages;
+export function exportTeacherClassroomGradebookXlsxV54(sqlite: RawSqliteV52, codeRaw: string, opts?: { teacherManageToken?: string; authorizedStaff?: boolean; requireManageAuth?: boolean }): Uint8Array | null {
+  if (opts?.requireManageAuth) {
+    const upCode = String(codeRaw ?? "").trim().toUpperCase();
+    const ctrl = stmt(sqlite, "SELECT teacher_manage_token FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(upCode);
+    const tokMatch = Boolean(ctrl && opts.teacherManageToken && String(ctrl.teacher_manage_token) === String(opts.teacherManageToken));
+    if (!tokMatch && !opts.authorizedStaff) return null;
+  }
+  const rep = getTeacherClassroomPostScanReportV54(sqlite, codeRaw, opts ? { teacherManageToken: opts.teacherManageToken, forceProPreview: Boolean(opts.authorizedStaff) } : { forceProPreview: true }); if (!rep) return null; const f = rep.funnel4Stages;
   const s1: Array<Array<{ v: string | number; s?: number }>> = [[{ v: `SỔ ĐIỂM & HẬU KIỂM PHIẾU QR — ${rep.examTitle} (${rep.code})`, s: 1 }],
     [{ v: `Đã quét: ${f.stage1UniqueScanned} | Đã nộp: ${f.stage2Submitted} | Đã xem Video giải: ${f.stage3WatchedSolutionVideo} | Đã luyện Đổi số 1-1: ${f.stage4PracticedTwin1To1} | ĐTB: ${rep.averageScore}`, s: 0 }],
     ["STT", "Họ và tên học sinh", "Lớp", "Số báo danh (8 số)", "Mã đề (4 số)", "Phần I", "Phần II (Lũy tiến)", "Phần III", "Tự luận", "Tổng điểm (/10)", "Thời gian làm (giây)", "Video chữa đã xem", "Câu Đổi số 1-1", "Cảnh báo hậu kiểm"].map((h) => ({ v: h, s: 1 })),

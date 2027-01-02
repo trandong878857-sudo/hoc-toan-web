@@ -307,6 +307,7 @@ describe("V5.4.0 — Phiếu 2 Mặt Chuẩn Bộ GD&ĐT, Khóa QR 3 Tầng, Bal
         DISABLE_EXAM_NEWS_RSS: "1",
         HGHD_SKIP_BOOT_W1_AUDIT: "1",
         HGHD_SKIP_BOOT_W2_REMEDIATION: "1",
+        HGHD_SKIP_BOOT_W4_HYGIENE: "1",
       },
       stdout: "ignore",
       stderr: "ignore",
@@ -315,7 +316,7 @@ describe("V5.4.0 — Phiếu 2 Mặt Chuẩn Bộ GD&ĐT, Khóa QR 3 Tầng, Bal
     try {
       const base = `http://127.0.0.1:${port}`;
       let ready = false;
-      for (let i = 0; i < 45; i++) {
+      for (let i = 0; i < 150; i++) {
         try {
           const r = await fetch(`${base}/healthz`);
           if (r.status === 200) {

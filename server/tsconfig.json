@@ -2,10 +2,13 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": [
-      "ES2022"
+      "ES2022",
+      "DOM"
     ],
     "types": [
-      "bun-types"
+      "bun-types",
+      "react",
+      "react-dom"
     ],
     "outDir": "./dist",
     "rootDir": "..",
@@ -14,7 +17,8 @@
       "@space/privileged": [
         "./.generated/privileged.contract"
       ]
-    }
+    },
+    "jsx": "react-jsx"
   },
   "include": [
     "src/**/*",

@@ -33,7 +33,7 @@ def job_dir(job_id: str) -> Path:
     return settings.jobs_dir / job_id
 
 
-def create_job(*, filename: str, source: bytes, options: dict) -> dict:
+def create_job(*, filename: str, source: bytes, options: dict, owner_id: str = "anonymous") -> dict:
     jid = new_id()
     d = job_dir(jid)
     (d / "files").mkdir(parents=True, exist_ok=True)
@@ -41,6 +41,7 @@ def create_job(*, filename: str, source: bytes, options: dict) -> dict:
     src.write_bytes(source)
     meta = {
         "job_id": jid,
+        "owner_id": owner_id,
         "created_at": _now(),
         "created_at_iso": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "source_name": filename,
@@ -122,13 +123,34 @@ def delete_job(job_id: str) -> bool:
     return False
 
 
-def list_jobs(limit: int = 50) -> list[dict]:
+def register_existing_file(job_id: str, name: str, *, kind: str) -> Optional[dict]:
+    p = file_path(job_id, name)
+    if not p:
+        return None
+    info = {"name": p.name, "kind": kind, "size": p.stat().st_size}
+    meta = get_job(job_id) or {}
+    files = [f for f in meta.get("files", []) if f.get("name") != p.name] + [info]
+    meta["files"] = files
+    _write_meta(job_id, meta)
+    return info
+
+
+def can_access_job(meta: Optional[dict], actor_id: str) -> bool:
+    if not meta:
+        return False
+    if actor_id == "owner":
+        return True
+    job_owner = str(meta.get("owner_id") or "anonymous")
+    return job_owner == actor_id
+
+
+def list_jobs(limit: int = 50, *, actor_id: str = "owner") -> list[dict]:
     out = []
     for d in sorted(settings.jobs_dir.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True):
         if not _is_valid_job_id(d.name):
             continue
         meta = get_job(d.name)
-        if meta:
+        if meta and can_access_job(meta, actor_id):
             out.append(meta)
         if len(out) >= limit:
             break

@@ -25,7 +25,7 @@ function splitNakedMath(value: string): MathSegment[] { const segments: MathSegm
     const candidate = value.slice(start, end); segments.push({ kind: "math", value: candidate, display: candidate.includes("\\begin"), }); cursor = end; }
   if (cursor < value.length) segments.push({ kind: "text", value: value.slice(cursor), display: false });
   return segments.length ? segments : [{ kind: "text", value, display: false }]; }
-const TIKZ_BLOCK = /@@TIKZ@@([\s\S]*?)@@\/TIKZ@@/g; function splitTikzBlocks(value: string): MathSegment[] { const segments: MathSegment[] = []; let last = 0;
+const TIKZ_BLOCK = /@@TIKZ@@([\s\S]*?)@@(?:END_TIKZ|\/TIKZ)@@/g; function splitTikzBlocks(value: string): MathSegment[] { const segments: MathSegment[] = []; let last = 0;
   for (const match of value.matchAll(TIKZ_BLOCK)) { const at = match.index ?? 0; if (at > last) segments.push(...parseTeXInline(value.slice(last, at)));
     segments.push({ kind: "tikz", value: (match[1] ?? "").trim(), display: true }); last = at + match[0].length; }
   let rest = value.slice(last); const direct = /\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g; let dLast = 0; let found = false;

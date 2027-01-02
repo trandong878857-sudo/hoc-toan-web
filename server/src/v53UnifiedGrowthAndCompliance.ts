@@ -124,7 +124,7 @@ function resolvePublicBankSampleQuestions(sqlite: RawSqliteV52, gradeHint: strin
       const slug = buildPublicQuestionSeoSlugV52(qid, lesson, prompt); let streamUrl: string | undefined; if (r.sv_id) { const rawUrl = String(r.sv_url ?? "");
         const driveId = rawUrl.match(/\/d\/([A-Za-z0-9_-]{20,})/)?.[1]; streamUrl = driveId
           ? signDriveMp4StreamUrlV51(driveId, { viewerTag: "guest:exam_qr_v53" })
-          : signSolutionVideoStreamUrl({ videoId: Number(r.sv_id) }); }
+          : signSolutionVideoStreamUrl({ videoId: Number(r.sv_id), viewerTag: "guest:exam_qr_v53" }); }
       return { index: idx + 1, questionId: qid, questionType: String(r.question_type ?? "multiple_choice"), answerText: String(r.answer_tex ?? "A"),
         promptPreview: stripTexToPlainVietnameseV52(prompt, 150), lesson, seoPath: r.sv_id ? `/cau-hoi/${slug}` : undefined,
         videoTitle: r.sv_title ? String(r.sv_title) : `Video chữa chi tiết Câu ${idx + 1} (${lesson})`, videoStreamUrl: streamUrl, }; }); } catch { return []; }
@@ -270,7 +270,7 @@ export function getSameLessonTrapReelV53(sqlite: RawSqliteV52, questionId: numbe
       const prompt = String(r.prompt_tex ?? ""); const slug = buildPublicQuestionSeoSlugV52(qid, lsn, prompt); const rawUrl = String(r.sv_url ?? "");
       const driveId = rawUrl.match(/\/d\/([A-Za-z0-9_-]{20,})/)?.[1]; const streamUrl = driveId
         ? signDriveMp4StreamUrlV51(driveId, { viewerTag: "guest:trap_reel_v53" })
-        : signSolutionVideoStreamUrl({ videoId: Number(r.sv_id) }); const lv = Number(r.level ?? 2);
+        : signSolutionVideoStreamUrl({ videoId: Number(r.sv_id), viewerTag: "guest:trap_reel_v53" }); const lv = Number(r.level ?? 2);
       const levelLabel = lv >= 3 ? "Bẫy Vận dụng cao (8.5–10đ)" : lv === 2 ? "Bẫy Thông hiểu – Vận dụng" : "Cốt lõi chống sai ngu"; return { questionId: qid,
         slug, path: `/cau-hoi/${slug}`, grade: String(r.grade ?? "Lớp 12"), lesson: lsn, levelLabel, plainPreview: stripTexToPlainVietnameseV52(prompt, 130),
         videoTitle: String(r.sv_title ?? `Video giải Câu #${qid}`), streamUrl, }; }); return { ok: true, questionId, lesson, items }; } catch {

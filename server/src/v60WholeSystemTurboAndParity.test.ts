@@ -20,7 +20,6 @@ import {
   renderMinistry2026TwoSidedSheetHtmlV54,
 } from "./v54UnifiedClassroomAndMinistryOmr";
 import { clearAllTurboCachesV60 } from "./systemTurboKernelV60";
-// @ts-ignore client MathText is TSX; server tsconfig has no jsx (runtime via bun test)
 import { parseMathTextSegments, renderMathToHtmlString } from "../../client/src/MathText";
 
 const WEB_REPO = join(import.meta.dir, "..", "..");
@@ -187,7 +186,7 @@ describe("Học Gì Học Đi V6.0.0 — Whole-System >100x Turbo & >50% Lean Co
       examTitle: "Đề Kiểm Tra V6.0 Toàn Hệ Thống",
       teacherName: "Thầy Trần Đông",
       lockMode: "SUBMIT_TO_REVEAL",
-      items: [{ index: 1, part: "I", promptTex: "Tính $I=\\int_0^1 x dx$", answerKey: "1/2" } as any],
+      items: [{ index: 1, questionId: 1, part: "I", questionType: "multiple_choice", promptPreview: "Tính I = tích phân từ 0 đến 1 của x dx", answerText: "A", lesson: "Tích phân" }],
     });
     const tBoCold0 = performance.now();
     const radCold = inquireStudentQuestionAndDistillRadarV54(sqlite as any, {

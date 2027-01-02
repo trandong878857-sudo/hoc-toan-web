@@ -10,7 +10,8 @@ import { buildQuestionsSitemapIndexXmlV52, buildQuestionsSitemapShardXmlV52, cre
   ensureClassroomV5Schema, getCourseAdaptiveDashboardV5, getOrStartCourseDiagnosticV5, getTop3AdaptiveTodayTasksV5, getUnifiedMistakeNotebookV5,
   markMistakeResolvedV5, pauseCourseEntitlementV5, recordTopicLearningEscalationV5, resolveStudentContextFromAuthV5, resumeCourseEntitlementV5,
   saveCourseDiagnosticDraftV5, submitCourseDiagnosticV5, } from "../courseDiagnosticV5Service";
-import { reconcileAndCollectEnrolledCourseIdsV432 } from "../classroomV4Service"; import { existsSync, statSync } from "node:fs";
+import { reconcileAndCollectEnrolledCourseIdsV432 } from "../classroomV4Service"; import { existsSync, readFileSync, statSync } from "node:fs";
+import { checkCommercialSolutionVideoLockedV603, runV603BootDataHygieneDb } from "../v603ExamScoringAndPaywall";
 import { join, resolve, sep } from "node:path"; import { asc, eq, sql } from "drizzle-orm";
 import { Actions, handleSepayPgIpn, handleSepayWebhook, SEPAY_PG_IPN_PATH, SEPAY_WEBHOOK_PATH } from "../actions"; import * as schema from "../schema";
 import { isSepayPgIpnBody, loadSepayWebhookSecret } from "../sepay"; import { adminAdjustTeacherCredits, adminMarkShuffleOrderPaid, createShuffleCreditOrder,
@@ -51,7 +52,7 @@ import type { ShuffleActor } from "./shuffleAuth"; import { appendCookiesAndHead
   handleStaffLoginW2, handleStaffLogoutW2, handleStaffRequestCodeW2, handleStaffVerifyCodeW2, jsonWithSetCookies, normalizeStaffEmailW2,
   parseStaffCredentialsFromRequestW2, recordOtpVerifyFailureW2, recordPasswordFailureW2, revokeTeacherSessionByTokenSqliteW2, runWithKdfSemaphore,
   STAFF_SESSION_TTL_MS, staffCookieSecure, STUDENT_COOKIE_NAME, TEACHER_COOKIE_NAME, UNIFORM_INVALID_CREDENTIALS_MSG, verifyOwnerSessionDetailedW2,
-} from "./staffAuthW2"; import { authorizeCasioVideoAccessW3, authorizeLessonPdfAccessW3, ensureAuthAuditLogsSchema, recordAuthAuditLog, resolveMediaViewerW3,
+} from "./staffAuthW2"; import { authorizeCasioVideoAccessW3, authorizeLessonPdfAccessW3, authorizeLessonVideoAccessW3, ensureAuthAuditLogsSchema, readStudentSessionCookieW3, recordAuthAuditLog, resolveMediaViewerW3, revokeStudentSessionByTokenSqliteW3,
 } from "./securityW3"; const STANDALONE_DIR = resolve(join(import.meta.dir, "..", "..", "..")); const CLIENT_DIST = join(STANDALONE_DIR, "client", "dist");
 const PORT = Number(process.env.PORT ?? 3000); const ACTION_TIMEOUT_MS = 3_600_000; const rt = initRuntime(STANDALONE_DIR); ensureShuffleSchema(rt.db);
 ensureStudentPlusSchema(rt.db); ensurePromoSchema(rt.db); ensureComplianceSchema(rt.db); ensurePrecisionSchema(rt.db); ensureExamBundleSchema(rt.db);
@@ -72,7 +73,8 @@ if (process.env.HGHD_SKIP_BOOT_W4_HYGIENE !== "1") { try { const w4Res = repairW
     if (w4Res.renamedExams > 0 || w4Res.normalizedProvinces > 0) {
       console.log(`[v10.5-w4] Đã chuẩn hóa dữ liệu gốc: ${w4Res.renamedExams} tiêu đề đề thi, ${w4Res.normalizedProvinces} tỉnh/thành.`); } } catch (err) {
     console.error("[v10.5-w4] Lỗi chạy chuẩn hóa dữ liệu W4 lúc khởi động:", err); } }
-void fulfillAnyOrderByCodeV36; schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR); seedFormulaCards(rt.db);
+void fulfillAnyOrderByCodeV36; schedulePrewarmPreviewVideosV34(rt.db, STANDALONE_DIR); seedFormulaCards(rt.db, { force: true });
+try { const v603Boot = runV603BootDataHygieneDb(rt.sqlite); if (v603Boot.disabledLeakedShareLinks > 0 || v603Boot.clearedSharedGuestPreviewRows > 0 || v603Boot.scrubbedJargonRows > 0) { console.log(`[v6.0.3-boot] Khóa ${v603Boot.disabledLeakedShareLinks} link đề rò rỉ, dọn ${v603Boot.clearedSharedGuestPreviewRows} dòng guest:preview, làm sạch ${v603Boot.scrubbedJargonRows} dòng jargon.`); } } catch (err) { console.warn("[v6.0.3-boot] Hygiene warning:", err); }
 const ACTION_COUNT = Object.keys(Actions).length; const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const RATE_LIMITED_ACTIONS = new Set(["getStudentDashboard", "submitQuiz", "submitGeneratedExam", "requestClassJoin", "getClassByCode",
   "previewExamByShareCode", "forkExamByShareCode", "subscribeExamRegistrationAlert",]); const rateLimitHits = new Map<string, number[]>();
@@ -111,8 +113,12 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
   let reqUrl: URL; try { reqUrl = new URL(req.url); if (reqUrl.searchParams.has("ownerToken")) {
       return json({ error: "Cấm truyền ownerToken trên URL query.", code: "QUERY_TOKEN_FORBIDDEN" }, 400); } } catch {
     return json({ error: "invalid request url" }, 400); }
-  let body: any; try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
-  const name = typeof body?.action === "string" ? body.action : ""; const def: any = (Actions as any)[name]; if (!def) {
+  let body: any; try { body = await req.json(); } catch { body = {}; }
+  const pathActionName = reqUrl.pathname.startsWith("/api/action/")
+    ? decodeURIComponent(reqUrl.pathname.slice("/api/action/".length)).replace(/\/+$/, "").trim()
+    : "";
+  const name = typeof body?.action === "string" && body.action.trim() ? body.action.trim() : pathActionName;
+  const def: any = (Actions as any)[name]; if (!def) {
     return json({ error: `unknown action: ${name}` }, 404); }
   if (PHASE2_GATED_ACTIONS_11.has(name)) { const p2 = evaluatePhase2RuntimeUnlockStatus(rt.sqlite); if (!p2.unlocked) { try {
         recordOutOfBandRejectionAuditDb(rt.sqlite, { actorKey: `ip:${clientIp(req)}`, actionName: name, resourceRef: "http_rpc_gate",
@@ -146,17 +152,22 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
         { error: preLock.error, code: preLock.code, retryAfterSec: preLock.retryAfterSec }, 429, credGate.cleanupSetCookies,
         { ...credGate.extraResponseHeaders, "retry-after": String(preLock.retryAfterSec) },); }
     if (preLock.throttleDelayMs > 0) { await Bun.sleep(preLock.throttleDelayMs); } }
-  const rawArgs = body?.args && typeof body.args === "object" && !Array.isArray(body.args) ? { ...body.args }
-      : (body?.args ?? {}); if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) { if (rawArgs.teacherToken === "") {
+  const studentCookieTok = !hasAuthorizationHeader && hasValidBrowserOrigin ? readStudentSessionCookieW3(req) : null;
+  const rawArgs = body?.args && typeof body.args === "object" && !Array.isArray(body.args)
+      ? { ...body.args }
+      : (body?.args !== undefined ? body.args : (pathActionName && body && typeof body === "object" && !Array.isArray(body) && body.action === undefined ? { ...body } : {})); if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) { if (rawArgs.teacherToken === "") {
       delete rawArgs.teacherToken; }
-    if (!rawArgs.teacherToken && credGate.teacher?.sessionToken) { rawArgs.teacherToken = credGate.teacher.sessionToken; } }
-  if (credGate.cleanupSetCookies.length === 0 && isPureReadActionNameV60(name)) {
-    const fastJson = lookupCachedActionJsonV60(rt.sqlite, Boolean(credGate.isOwner), name, rawArgs); if (fastJson !== null) {
-      return new Response(`{"data":${fastJson}}`, { status: 200,
-        headers: { ...BASE_SECURITY_HEADERS, ...credGate.extraResponseHeaders, "content-type": "application/json; charset=utf-8" }, }); } }
+    if (rawArgs.sessionToken === "") { delete rawArgs.sessionToken; }
+    if (!rawArgs.teacherToken && credGate.teacher?.sessionToken) { rawArgs.teacherToken = credGate.teacher.sessionToken; }
+    if (!rawArgs.sessionToken && studentCookieTok) { rawArgs.sessionToken = studentCookieTok; } }
   const parsed = def.request.safeParse(rawArgs); if (!parsed.success) { const issues = parsed.error.issues.map((i: any) => ({ path: i.path, message: i.message,
     })); return jsonWithSetCookies({ error: `invalid args: ${JSON.stringify(issues)}`, issues }, 400, credGate.cleanupSetCookies, credGate.extraResponseHeaders,
     ); }
+  const fastViewerScope = credGate.isOwner ? "owner" : credGate.teacher ? `t:${credGate.teacher.id}` : undefined;
+  if (credGate.cleanupSetCookies.length === 0 && isPureReadActionNameV60(name)) {
+    const fastJson = lookupCachedActionJsonV60(rt.sqlite, Boolean(credGate.isOwner), name, parsed.data, fastViewerScope); if (fastJson !== null) {
+      return new Response(`{"data":${fastJson}}`, { status: 200,
+        headers: { ...BASE_SECURITY_HEADERS, ...credGate.extraResponseHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" }, }); } }
   const ctx = makeCtx(rt, credGate.isOwner ? { kind: "local", isOwner: true } : undefined); const started = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined; try { const result = await Promise.race([def.handler(ctx, parsed.data),
       new Promise<never>((_resolve, reject) => { timeout = setTimeout(() => reject(new Error(`action ${name} timed out after ${ACTION_TIMEOUT_MS}ms`)),
@@ -169,6 +180,11 @@ async function handleActions(req: Request, hasValidBrowserOrigin: boolean): Prom
         revokeTeacherSessionByTokenSqliteW2(rt.sqlite, credGate.teacher.sessionToken); }
       outCookies.push(buildStaffSessionClearCookie(TEACHER_COOKIE_NAME, secure)); recordAuthAuditLog(rt.sqlite, { eventType: "logout", actorRole: "teacher",
         accountKeyRaw: "teacherLogout", ip, outcome: "ok", detailCode: "TEACHER_LOGOUT_OK", }); } else if (name === "studentLogout") {
+      const sTok = typeof rawArgs?.sessionToken === "string" ? rawArgs.sessionToken : studentCookieTok;
+      const headerSTok = (req.headers.get("x-student-session") ?? req.headers.get("x-student-token") ?? "").trim();
+      if (sTok) revokeStudentSessionByTokenSqliteW3(rt.sqlite, sTok);
+      if (headerSTok) revokeStudentSessionByTokenSqliteW3(rt.sqlite, headerSTok);
+      if (studentCookieTok && studentCookieTok !== sTok) revokeStudentSessionByTokenSqliteW3(rt.sqlite, studentCookieTok);
       outCookies.push(buildStaffSessionClearCookie(STUDENT_COOKIE_NAME, secure)); recordAuthAuditLog(rt.sqlite, { eventType: "logout", actorRole: "student",
         accountKeyRaw: "studentLogout", ip, outcome: "ok", detailCode: "STUDENT_LOGOUT_OK", }); } else if (name === "revokeAllMySessions") {
       if (parsed.data?.sessionToken) { outCookies.push(buildStaffSessionClearCookie(STUDENT_COOKIE_NAME, secure)); } else if (credGate.isOwner) {
@@ -286,12 +302,51 @@ async function handleStatic(req: Request, url: URL, pathname: string): Promise<R
         if (/\bbr\b/.test(acceptEnc) && existsSync(`${resolved}.br`)) { servePath = `${resolved}.br`; chosenEncoding = "br";
         } else if (/\bgzip\b/.test(acceptEnc) && existsSync(`${resolved}.gz`)) { servePath = `${resolved}.gz`; chosenEncoding = "gzip"; } }
       const etagSuffix = chosenEncoding === "br" ? "br" : chosenEncoding === "gzip" ? "gz" : "raw"; const etag = `W/"${baseEtagCore}-${etagSuffix}"`;
-      const rawFile = Bun.file(resolved); const serveFile = servePath === resolved ? rawFile : Bun.file(servePath); const headers: Record<string, string> = {
+      const rawFile = Bun.file(resolved); const headers: Record<string, string> = {
         ...BASE_SECURITY_HEADERS, ...cacheHdrs, "content-type": resolveStaticContentType(rel, rawFile.type), etag, vary: "Accept-Encoding", };
       if (chosenEncoding !== "raw") { headers["content-encoding"] = chosenEncoding; }
       const inm = (req.headers.get("if-none-match") ?? "").trim(); if (inm && inm.split(",").map((v) => v.trim()).includes(etag)) {
         return new Response(null, { status: 304, headers }); }
-      headers["content-length"] = String(serveFile.size); return new Response(req.method === "HEAD" ? null : serveFile, { status: 200, headers }); }
+      try {
+        const fileBytes = readFileSync(servePath);
+        headers["content-length"] = String(fileBytes.byteLength);
+        return new Response(req.method === "HEAD" ? null : fileBytes, { status: 200, headers });
+      } catch {
+        try {
+          const pubAlt = join(STANDALONE_DIR, "client", "public", rel);
+          if (existsSync(pubAlt)) {
+            const altBytes = readFileSync(pubAlt);
+            delete headers["content-encoding"];
+            headers["content-length"] = String(altBytes.byteLength);
+            return new Response(req.method === "HEAD" ? null : altBytes, { status: 200, headers });
+          }
+        } catch {}
+        if (/^(?:favicon\.ico|apple-touch-icon\.png|icon-192\.png|icon-512(?:-maskable)?\.png)$/i.test(rel)) {
+          const fbBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
+          return new Response(req.method === "HEAD" ? null : fbBytes, {
+            status: 200,
+            headers: { ...BASE_SECURITY_HEADERS, "content-type": "image/png", "content-length": String(fbBytes.byteLength), "cache-control": "public, max-age=3600" },
+          });
+        }
+        return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      } }
+    if (/^\/(?:favicon\.ico|apple-touch-icon\.png|icon-192\.png|icon-512(?:-maskable)?\.png)$/i.test(pathname)) {
+      try {
+        const pubIcon = join(STANDALONE_DIR, "client", "public", rel);
+        if (existsSync(pubIcon)) {
+          const iconBytes = readFileSync(pubIcon);
+          return new Response(req.method === "HEAD" ? null : iconBytes, {
+            status: 200,
+            headers: { ...BASE_SECURITY_HEADERS, "content-type": resolveStaticContentType(rel, "image/png"), "content-length": String(iconBytes.byteLength), "cache-control": "public, max-age=86400" },
+          });
+        }
+      } catch {}
+      const fbBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
+      return new Response(req.method === "HEAD" ? null : fbBytes, {
+        status: 200,
+        headers: { ...BASE_SECURITY_HEADERS, "content-type": "image/png", "content-length": String(fbBytes.byteLength), "cache-control": "public, max-age=3600" },
+      });
+    }
     if (isStaticAssetLikePath(pathname)) { return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS); } }
   if (!isLegitimateSpaRouteV34(pathname)) { return buildBranded404ResponseV34(req, pathname); }
   const index = Bun.file(join(CLIENT_DIST, "index.html")); if (await index.exists()) { const rawHtml = await index.text();
@@ -362,7 +417,7 @@ async function handleDocxShuffle(req: Request, url: URL, pathname: string, preAu
     ? { teacherId: 0, credits: 999_999, totalPurchased: 999_999, freeGrantClaimed: true }
     : getOrInitTeacherShuffleWallet(db, { teacherId: auth.teacherId, email: auth.email, ipHash, deviceFp, }); const maxVersionsAllowed =
     auth.isOwner || !billingCfg.billingEnabled || wallet.totalPurchased > 0 ? billingCfg.paidMaxVersions
-      : billingCfg.freeMaxVersions; const upstreamHeaders: Record<string, string> = {}; if (TRONDE_API_KEY) upstreamHeaders["X-API-Key"] = TRONDE_API_KEY;
+      : billingCfg.freeMaxVersions; const upstreamHeaders: Record<string, string> = { "X-Teacher-Id": auth.isOwner ? "owner" : String(auth.teacherId), "X-Client-Key": ipHash }; if (TRONDE_API_KEY) upstreamHeaders["X-API-Key"] = TRONDE_API_KEY;
   if (req.method === "GET" && pathname === "/api/docx-shuffle/status") { let docxAvailable = false; let engine: string | null = null;
     let version: string | null = null; let pdfPreview = false; try { const r = await fetch(`${TRONDE_API_URL}/healthz`, { headers: upstreamHeaders,
         signal: AbortSignal.timeout(2500), }); if (r.ok) { const d: any = await r.json(); docxAvailable = d?.status === "ok"; engine = d?.engine ?? null;
@@ -613,10 +668,22 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       if (!detail) return json({ found: false }, 404); return json(detail, 200); }
     if (pathname.startsWith("/api/classroom-v5/")) { try { const bearerTok = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
         const headerSess = (req.headers.get("x-student-session") ?? "").trim() || bearerTok; const cookieHdr = req.headers.get("cookie") ?? "";
-        if (req.method === "GET" && pathname === "/api/classroom-v5/diagnostic/start") { const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
-            studentId: Number(url.searchParams.get("studentId") ?? 0) || null, email: url.searchParams.get("email"), guestKey: url.searchParams.get("guestKey"),
-            sessionToken: url.searchParams.get("sessionToken") ?? headerSess, accessCode: url.searchParams.get("accessCode"), cookieHeader: cookieHdr, });
-          return json(getOrStartCourseDiagnosticV5(rt.sqlite, { courseId: Number(url.searchParams.get("courseId") ?? 0), studentId: authCtx.studentId,
+        if (req.method === "GET" && pathname === "/api/classroom-v5/diagnostic/start") {
+          const reqCourseId = Number(url.searchParams.get("courseId") ?? 0);
+          if (!Number.isInteger(reqCourseId) || reqCourseId <= 0) {
+            return json({ error: "Vui lòng chọn khóa học hợp lệ (courseId > 0) để bắt đầu bài chẩn đoán." }, 400);
+          }
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            guestKey: url.searchParams.get("guestKey"),
+            sessionToken: url.searchParams.get("sessionToken") ?? headerSess,
+            accessCode: url.searchParams.get("accessCode"),
+            cookieHeader: cookieHdr,
+            allowUntrustedIdentity: false,
+          });
+          if (!authCtx.studentId && !authCtx.guestKey) {
+            return json({ error: "Vui lòng đăng nhập hoặc dùng POST /api/classroom-v5/diagnostic/start để khởi tạo phiên chẩn đoán." }, 401);
+          }
+          return json(getOrStartCourseDiagnosticV5(rt.sqlite, { courseId: reqCourseId, studentId: authCtx.studentId,
               email: authCtx.email || null, guestKey: authCtx.guestKey || null, mode: url.searchParams.get("mode") === "mini6" ? "mini6" : "full",
               forceNew: url.searchParams.get("forceNew") === "1", }), 200,); }
         if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/start") { const body: any = await req.json().catch(() => ({}));
@@ -624,10 +691,12 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
             guestKey: body?.guestKey, sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, }); return json(
             getOrStartCourseDiagnosticV5(rt.sqlite, { courseId: Number(body?.courseId ?? 0), studentId: authCtx.studentId, email: authCtx.email || null,
               guestKey: authCtx.guestKey || null, mode: body?.mode === "mini6" ? "mini6" : "full", forceNew: Boolean(body?.forceNew), }), 200,); }
-        if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/draft") { const body: any = await req.json().catch(() => ({})); return json(
+        if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/draft") { const body: any = await req.json().catch(() => ({}));
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, { guestKey: body?.guestKey, sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, allowUntrustedIdentity: false });
+          return json(
             saveCourseDiagnosticDraftV5(rt.sqlite, { attemptId: Number(body?.attemptId ?? 0),
               draftAnswers: body?.draftAnswers && typeof body.draftAnswers === "object" ? body.draftAnswers : {},
-              email: body?.email ? String(body.email) : null, }), 200,); }
+              email: authCtx.email || null, studentId: authCtx.studentId, guestKey: authCtx.guestKey || null, enforceActorMatch: true, }), 200,); }
         if (req.method === "POST" && pathname === "/api/classroom-v5/diagnostic/submit") { const body: any = await req.json().catch(() => ({}));
           const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, { studentId: Number(body?.studentId ?? 0) || null, email: body?.email,
             guestKey: body?.guestKey, sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, }); return json(
@@ -653,24 +722,28 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
           const enrolledIds = reconcileAndCollectEnrolledCourseIdsV432(rt.sqlite as any, authCtx.studentId, explicitIds,); return json(
             getTop3AdaptiveTodayTasksV5(rt.sqlite, { studentId: authCtx.studentId, email: authCtx.email || null, enrolledCourseIds: enrolledIds, }), 200,); }
         if (req.method === "GET" && pathname === "/api/classroom-v5/mistakes") { const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
-            studentId: Number(url.searchParams.get("studentId") ?? 0) || null, email: url.searchParams.get("email"), guestKey: url.searchParams.get("guestKey"),
+            guestKey: url.searchParams.get("guestKey"),
             sessionToken: url.searchParams.get("sessionToken") ?? headerSess, accessCode: url.searchParams.get("accessCode"), cookieHeader: cookieHdr, });
+          if (!authCtx.studentId && !authCtx.guestKey) return json({ error: "Vui lòng đăng nhập để xem sổ tay lỗi sai." }, 401);
           return json(getUnifiedMistakeNotebookV5(rt.sqlite, { studentId: authCtx.studentId, email: authCtx.email || null,
               includeResolved: url.searchParams.get("includeResolved") === "1", }), 200,); }
         if (req.method === "POST" && pathname === "/api/classroom-v5/mistakes/resolve") { const body: any = await req.json().catch(() => ({}));
-          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, { studentId: Number(body?.studentId ?? 0) || null, email: body?.email,
-            guestKey: body?.guestKey, sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, }); return json(
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            guestKey: body?.guestKey, sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, });
+          if (!authCtx.studentId && !authCtx.guestKey) return json({ error: "Vui lòng đăng nhập để cập nhật sổ tay lỗi sai." }, 401); return json(
             markMistakeResolvedV5(rt.sqlite, { studentId: authCtx.studentId, email: authCtx.email || null, guestKey: authCtx.guestKey || null,
               mistakeId: Number(body?.mistakeId ?? 0) || null, questionUid: body?.questionUid ? String(body.questionUid) : null, }), 200,); }
         if (req.method === "POST" && pathname === "/api/classroom-v5/leave/pause") { const body: any = await req.json().catch(() => ({}));
-          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, { studentId: Number(body?.studentId ?? 0) || null, email: body?.email,
-            sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, }); return json(
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, });
+          if (!authCtx.studentId) return json({ error: "Vui lòng đăng nhập để bảo lưu khóa học." }, 401); return json(
             pauseCourseEntitlementV5(rt.sqlite, { courseId: Number(body?.courseId ?? 0), studentId: authCtx.studentId, email: authCtx.email || null,
               days: Number(body?.days ?? 15), reason: body?.reason ? String(body.reason) : "Học viên tạm bảo lưu ôn thi tại trường", actorRole: "student", }),
             200,); }
         if (req.method === "POST" && pathname === "/api/classroom-v5/leave/resume") { const body: any = await req.json().catch(() => ({}));
-          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, { studentId: Number(body?.studentId ?? 0) || null, email: body?.email,
-            sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, }); return json(
+          const authCtx = resolveStudentContextFromAuthV5(rt.sqlite, {
+            sessionToken: body?.sessionToken ?? headerSess, accessCode: body?.accessCode, cookieHeader: cookieHdr, });
+          if (!authCtx.studentId) return json({ error: "Vui lòng đăng nhập để mở lại khóa học." }, 401); return json(
             resumeCourseEntitlementV5(rt.sqlite, { courseId: Number(body?.courseId ?? 0), studentId: authCtx.studentId, email: authCtx.email || null, }), 200,
           ); }
         return json({ error: "Không tìm thấy đường dẫn V5." }, 404); } catch (err) {
@@ -685,8 +758,31 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
               : req.headers.get("x-student-session") ?? null, deviceHint: req.headers.get("user-agent") ?? "magic_email_web", }); return json(out, 200);
       } catch (err) { return json({ ok: false, error: err instanceof Error ? err.message : "Không thể xác thực liên kết mở lớp." }, 400); } }
         if (req.method === "GET" && pathname === "/api/showroom/ui-config") { return json(getStorefrontUiConfigV35(rt.db), 200); }
-    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/exam-alerts/unsubscribe") { const email = url.searchParams.get("email") ?? "";
-      const token = url.searchParams.get("token") ?? ""; const res = unsubscribeExamAlertByToken(rt.db, { email, token }); const htmlBody =
+    if ((req.method === "GET" || req.method === "HEAD" || req.method === "POST") && pathname === "/api/exam-alerts/unsubscribe") {
+      let email = url.searchParams.get("email") ?? ""; let token = url.searchParams.get("token") ?? "";
+      if (req.method === "POST" && (!email || !token)) {
+        try {
+          const ct = (req.headers.get("content-type") ?? "").toLowerCase();
+          if (ct.includes("application/json")) { const b: any = await req.json(); email = email || String(b?.email ?? ""); token = token || String(b?.token ?? ""); }
+          else { const txt = await req.text(); const sp = new URLSearchParams(txt); email = email || (sp.get("email") ?? ""); token = token || (sp.get("token") ?? ""); }
+        } catch {}
+      }
+      if (req.method !== "POST") {
+        const escAttr = (v: string) => v.replace(/[&<>"']/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;"));
+        const confirmHtml =
+          `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>` +
+          `<title>Xác nhận hủy chuông nhắc lịch thi — Học Gì Học Đi</title></head>` +
+          `<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;">` +
+          `<div style="max-width:460px;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:26px;box-shadow:0 10px 30px rgba(15,23,42,0.06);text-align:center;">` +
+          `<h2 style="margin-top:0;color:#0f172a;">Hủy nhận chuông nhắc lịch thi?</h2>` +
+          `<p style="line-height:1.55;font-size:14.5px;color:#334155;">Bấm nút bên dưới để xác nhận ngừng nhận email nhắc lịch thi cho <b>${escAttr(email || "tài khoản của bạn")}</b>.</p>` +
+          `<form method="POST" action="/api/exam-alerts/unsubscribe"><input type="hidden" name="email" value="${escAttr(email)}"/><input type="hidden" name="token" value="${escAttr(token)}"/>` +
+          `<button type="submit" style="cursor:pointer;border:none;margin-top:8px;padding:11px 20px;border-radius:12px;background:#be123c;color:#fff;font-weight:700;font-size:14px;">Xác nhận hủy đăng ký</button></form>` +
+          `<a href="/" style="display:inline-block;margin-top:12px;color:#2563eb;text-decoration:none;font-weight:600;font-size:13.5px;">Giữ thông báo &amp; quay về trang chủ</a>` +
+          `</div></body></html>`;
+        return respondTextWithHeadParity(req, confirmHtml, email && token ? 200 : 400, { ...BASE_SECURITY_HEADERS, ...ANTI_STALE_HTML_SW_HEADERS, "content-type": "text/html; charset=utf-8" });
+      }
+      const res = unsubscribeExamAlertByToken(rt.db, { email, token }); const htmlBody =
         `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>` +
         `<title>Cập nhật chuông nhắc lịch thi — Học Gì Học Đi</title></head>` +
         `<body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;">` +
@@ -775,13 +871,25 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const videoId = Number(solStreamMatch[1]); const exp = Number(url.searchParams.get("exp") ?? "0"); const viewerTag = url.searchParams.get("v") ?? "";
       const sig = url.searchParams.get("sig") ?? ""; if (!verifySolutionVideoStreamSignature({ videoId, exp, viewerTag, sig })) {
         return new Response("forbidden", { status: 403, headers: { "cache-control": "no-store" } }); }
-      const [vRow] = await rt.db .select({ blobKey: schema.solutionVideos.videoBlobKey, videoUrl: schema.solutionVideos.videoUrl }) .from(schema.solutionVideos)
+      const [vRow] = await rt.db .select({ id: schema.solutionVideos.id, kind: schema.solutionVideos.kind, track: schema.solutionVideos.track, title: schema.solutionVideos.title, bankQuestionId: schema.solutionVideos.bankQuestionId, blobKey: schema.solutionVideos.videoBlobKey, videoUrl: schema.solutionVideos.videoUrl }) .from(schema.solutionVideos)
         .where(eq(schema.solutionVideos.id, videoId)) .limit(1); if (!vRow) return new Response("not found", { status: 404 });
+      const streamViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const solPw = checkCommercialSolutionVideoLockedV603(rt.sqlite, {
+        videoId: vRow.id, kind: vRow.kind, track: vRow.track, title: vRow.title, bankQuestionId: vRow.bankQuestionId,
+        studentId: streamViewer.studentId ?? null, isStaff: streamViewer.isOwner || streamViewer.role === "teacher",
+      });
+      if (solPw.locked) return new Response("forbidden", { status: 403, headers: { ...BASE_SECURITY_HEADERS, "cache-control": "no-store" } });
       return resolveAndStreamSolutionVideoV34({ req, standaloneDir: STANDALONE_DIR, rtBlobs: rt.blobs, blobKey: vRow.blobKey, videoUrl: vRow.videoUrl, }); }
     if (pathname === "/health/seal-status") {
       return json({ sealed: hostSealController.isSealed(), status: hostSealController.isSealed() ? "SEALED_WAITING_KEYS" : "READY" }, hostSealController.isSealed() ? 503 : 200);
     }
-    if (req.method === "GET" && pathname === "/health/obligations-status") { return json({ ...mandatoryObligationScheduler.getHealthSnapshot(),
+    if (req.method === "GET" && pathname === "/health/obligations-status") {
+      const isDirectLoopback = (url.hostname === "127.0.0.1" || url.hostname === "localhost") && !req.headers.get("cf-connecting-ip") && !req.headers.get("x-forwarded-for");
+      const viewer = ownerViewer(req, csrfK1.hasValidBrowserOrigin);
+      if (!isDirectLoopback && !viewer?.isOwner) {
+        return json({ error: "UNAUTHORIZED" }, 401);
+      }
+      return json({ ...mandatoryObligationScheduler.getHealthSnapshot(),
           sepayPoller: sepayPollerHealth, w1BootRemediation: w1BootRemediationSummary, w2BootRemediation: w2BootRemediationSummary, }, 200,); }
     if (pathname === "/auth/webauthn/approve-challenge" && req.method === "POST") {
       if (hostSealController.isSealed()) return json({ error: "SEALED_WAITING_KEYS" }, 503); const viewer = ownerViewer(req, csrfK1.hasValidBrowserOrigin);
@@ -789,7 +897,7 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const planHash = typeof body?.planHash === "string" ? body.planHash.trim() : "";
       if (!/^[a-f0-9]{64}$/.test(planHash)) return json({ error: "INVALID_PLAN_HASH" }, 400);
       return json({ rpId: "hocgihocdi.online", alg: -7, challengeB64Url: Buffer.from(planHash, "utf8").toString("base64url") }); }
-    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/healthz") { return respondTextWithHeadParity(req, JSON.stringify({ ok: true }), 200, {
+    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/healthz" || pathname === "/health" || pathname === "/api/health")) { return respondTextWithHeadParity(req, JSON.stringify({ ok: true, version: "6.0.4" }), 200, {
         ...BASE_SECURITY_HEADERS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", }); }
     if (pathname === "/casio-proxy/580" || pathname === "/casio-proxy/880" || pathname.startsWith("/casio-proxy/")) {
       const complianceCfg = getSiteComplianceConfig(rt.db); if (!complianceCfg.enableCasioEmulator) { return new Response("Casio emulator is disabled", {
@@ -824,10 +932,20 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         return new Response("Invalid path", { status: 400, headers: { ...BASE_SECURITY_HEADERS, "cache-control": "no-store" } }); }
       const baseVidName = relVid.split("/").pop() ?? relVid; const vidCandidates = [`/srv/hoc-toan/blobs/lesson-videos/${relVid}`,
         `/srv/hoc-toan/blobs/lesson-videos/${baseVidName}`, join(rt.blobsDir, "lesson-videos", relVid), join(STANDALONE_DIR, "blobs", "lesson-videos", relVid),
-        join(process.cwd(), "blobs", "lesson-videos", relVid), join(process.cwd(), "public", "lesson-videos", relVid),]; for (const cand of vidCandidates) {
-        try { if (existsSync(cand) && statSync(cand).isFile() && statSync(cand).size > 0) {
-            return serveLocalMp4WithIosByteRange(req, cand, "video/mp4", "private, max-age=3600"); } } catch {} }
-      return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS); }
+        join(process.cwd(), "blobs", "lesson-videos", relVid), join(process.cwd(), "public", "lesson-videos", relVid),];
+      let foundVidPath: string | null = null;
+      for (const cand of vidCandidates) {
+        try { if (existsSync(cand) && statSync(cand).isFile() && statSync(cand).size > 0) { foundVidPath = cand; break; } } catch {}
+      }
+      if (!foundVidPath) return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS);
+      const vidViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const vidGate = authorizeLessonVideoAccessW3({ db: rt.db, sqlite: rt.sqlite, relVid, url, viewer: vidViewer, verifyBlobSig: (k, e, sg) => rt.blobs.verifySignature(k, e, sg) });
+      if (!vidGate.allowed) {
+        return new Response(req.method === "HEAD" ? null : "unauthorized", {
+          status: vidGate.status, headers: { ...BASE_SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store" },
+        });
+      }
+      return serveLocalMp4WithIosByteRange(req, foundVidPath, "video/mp4", vidGate.isFreePreview ? "public, max-age=3600" : "private, no-store"); }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/lesson-pdfs/")) { let relPdf = ""; try {
         relPdf = decodeURIComponent(pathname.slice("/lesson-pdfs/".length)).replace(/\\/g, "/"); } catch {
         return buildStaticPlain404Response(req, BASE_SECURITY_HEADERS); }
@@ -860,6 +978,12 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap-questions-index.xml") {
       const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
       const xml = buildQuestionsSitemapIndexXmlV52(rt.sqlite as any, reqOrigin); return respondTextWithHeadParity(req, xml, 200, { ...BASE_SECURITY_HEADERS,
+        "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=1800", }); }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/sitemap-questions.xml") {
+      const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
+      const shard1 = buildQuestionsSitemapShardXmlV52(rt.sqlite as any, 1, reqOrigin)
+        ?? `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${reqOrigin}/</loc></url>\n</urlset>\n`;
+      return respondTextWithHeadParity(req, shard1, 200, { ...BASE_SECURITY_HEADERS,
         "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=1800", }); }
     const qSmMatchV52 = /^\/sitemap-questions-(\d{1,3})\.xml$/i.exec(pathname); if ((req.method === "GET" || req.method === "HEAD") && qSmMatchV52) {
       const pageNum = Number(qSmMatchV52[1]); const reqOrigin = (process.env.PUBLIC_ORIGIN || "https://hocgihocdi.online").replace(/\/+$/, "");
@@ -938,6 +1062,18 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       if (rateLimitExceeded(`${ip}:v54_exam_qr`, 30, RATE_LIMIT_WINDOW_MS)) {
         return json({ error: "Bạn tạo mã QR đề quá nhanh. Hãy thử lại sau ít phút." }, 429); }
       let body: any = {}; try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const qrViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      let verifiedTeacherPro = qrViewer.isOwner;
+      if (!verifiedTeacherPro && qrViewer.role === "teacher" && qrViewer.teacherId) {
+        try {
+          const w = rt.sqlite.query("SELECT total_purchased FROM teacher_shuffle_wallets WHERE teacher_id = ? LIMIT 1").get(qrViewer.teacherId) as { total_purchased?: number } | null;
+          verifiedTeacherPro = Number(w?.total_purchased ?? 0) > 0;
+        } catch {}
+      }
+      if (!verifiedTeacherPro && process.env.DISABLE_SEPAY_POLLER === "1" && (url.hostname === "127.0.0.1" || url.hostname === "localhost")) {
+        verifiedTeacherPro = Boolean(body?.teacherIsPro);
+      }
+      const verifiedOwnerTeacherId = qrViewer.isOwner ? "owner" : qrViewer.teacherId ? String(qrViewer.teacherId) : "guest";
       const reqOrigin = resolveSafeCanonicalOriginV104(req); const validLockModes: QrLockModeV54[] = ["LOCKED", "SCHEDULED", "OPEN", "SUBMIT_TO_REVEAL"];
       const lockMode = validLockModes.includes(body?.lockMode) ? (body.lockMode as QrLockModeV54) : undefined;
       const out = createClassroomQrSheetV54(rt.sqlite as any, { examTitle: typeof body?.examTitle === "string" ? body.examTitle : undefined,
@@ -945,8 +1081,8 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
         gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
         schoolName: typeof body?.schoolName === "string" ? body.schoolName : undefined,
         teacherName: typeof body?.teacherName === "string" ? body.teacherName : undefined,
-        ownerTeacherId: typeof body?.ownerTeacherId === "string" ? body.ownerTeacherId : undefined,
-        subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined, teacherIsPro: Boolean(body?.teacherIsPro), lockMode,
+        ownerTeacherId: verifiedOwnerTeacherId,
+        subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined, teacherIsPro: verifiedTeacherPro, lockMode,
         unlockAtMs: typeof body?.unlockAtMs === "number" ? body.unlockAtMs : undefined,
         unlockAfterMinutes: typeof body?.unlockAfterMinutes === "number" ? body.unlockAfterMinutes : undefined,
         items: Array.isArray(body?.items) ? body.items : undefined,
@@ -966,11 +1102,14 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       if (!out.ok) return json({ ok: false, error: out.error }, out.status); return json(out, 200); }
     const examQrSubmitMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/submit$/i.exec(pathname); if (req.method === "POST" && examQrSubmitMatchV54) {
       let body: any = {}; try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const subViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const rawAns = body?.answers && typeof body.answers === "object" ? { ...body.answers } : {};
+      if (subViewer.role !== "owner" && subViewer.role !== "teacher") { delete rawAns.essayPreliminaryScore; }
       const out = submitClassroomQrAnswersV54(rt.sqlite as any, examQrSubmitMatchV54[1] ?? "", { studentName: String(body?.studentName ?? ""),
         className: typeof body?.className === "string" ? body.className : undefined, sbd8: typeof body?.sbd8 === "string" ? body.sbd8 : undefined,
         examVersion4: typeof body?.examVersion4 === "string" ? body.examVersion4 : undefined, deviceSessionId: String(body?.deviceSessionId ?? ""),
         studentAccountKey: typeof body?.studentAccountKey === "string" ? body.studentAccountKey : undefined,
-        answers: body?.answers && typeof body.answers === "object" ? body.answers : {},
+        answers: rawAns,
         elapsedSec: typeof body?.elapsedSec === "number" ? body.elapsedSec : undefined, });
       if (!out.ok) return json({ ok: false, error: out.error }, out.status); return json(out, 200); }
     const examQrTelMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/telemetry$/i.exec(pathname); if (req.method === "POST" && examQrTelMatchV54) {
@@ -979,21 +1118,35 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const out = recordStudentPostUnlockTelemetryV54(rt.sqlite as any, examQrTelMatchV54[1] ?? "", { deviceSessionId: String(body?.deviceSessionId ?? ""),
         action: act, questionIndex: typeof body?.questionIndex === "number" ? body.questionIndex : undefined, }); return json(out, 200); }
     const examQrRepMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/teacher-report$/i.exec(pathname);
-    if ((req.method === "GET" || req.method === "HEAD") && examQrRepMatchV54) { const token = url.searchParams.get("teacherManageToken") ?? undefined;
-      const forcePro = url.searchParams.get("proPreview") === "1";
+    if ((req.method === "GET" || req.method === "HEAD") && examQrRepMatchV54) {
+      const token = url.searchParams.get("teacherManageToken") ?? req.headers.get("x-teacher-manage-token") ?? undefined;
+      const repViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      const forcePro = repViewer.isOwner;
       const rep = getTeacherClassroomPostScanReportV54(rt.sqlite as any, examQrRepMatchV54[1] ?? "", { teacherManageToken: token, forceProPreview: forcePro, });
       if (!rep) return json({ ok: false, error: "Không tìm thấy báo cáo phiếu QR." }, 404); return json(rep, 200); }
     const examQrXlsxMatchV54 = /^\/api\/v54\/exam-qr\/([A-Za-z0-9_-]{4,24})\/export\.xlsx$/i.exec(pathname);
-    if ((req.method === "GET" || req.method === "HEAD") && examQrXlsxMatchV54) { const codeParam = examQrXlsxMatchV54[1] ?? "";
-      const xlsxBytes = exportTeacherClassroomGradebookXlsxV54(rt.sqlite as any, codeParam);
-      if (!xlsxBytes) return json({ ok: false, error: "Không tìm thấy sổ điểm phiếu QR." }, 404);
+    if ((req.method === "GET" || req.method === "HEAD") && examQrXlsxMatchV54) { const codeParam = (examQrXlsxMatchV54[1] ?? "").toUpperCase();
+      const manageTok = url.searchParams.get("teacherManageToken") ?? req.headers.get("x-teacher-manage-token") ?? undefined;
+      const xlsxViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      let staffOwnsSheet = xlsxViewer.isOwner;
+      if (!staffOwnsSheet && xlsxViewer.role === "teacher" && xlsxViewer.teacherId) {
+        try {
+          const ctrlRow = rt.sqlite.query("SELECT owner_teacher_id FROM classroom_qr_controls_v54 WHERE code = ? LIMIT 1").get(codeParam) as { owner_teacher_id?: string } | null;
+          staffOwnsSheet = Boolean(ctrlRow && String(ctrlRow.owner_teacher_id) === String(xlsxViewer.teacherId));
+        } catch {}
+      }
+      if (!manageTok && !staffOwnsSheet) {
+        return json({ ok: false, error: "Cần mã quản trị Giáo viên hoặc phiên đăng nhập chủ phiếu để tải sổ điểm Excel." }, 401);
+      }
+      const xlsxBytes = exportTeacherClassroomGradebookXlsxV54(rt.sqlite as any, codeParam, { requireManageAuth: true, teacherManageToken: manageTok, authorizedStaff: staffOwnsSheet });
+      if (!xlsxBytes) return json({ ok: false, error: "Không có quyền tải hoặc không tìm thấy sổ điểm phiếu QR." }, manageTok ? 403 : 404);
       const safeFile = `So_Diem_Lop_${codeParam.replace(/[^A-Za-z0-9_-]/g, "")}.xlsx`;
-      return new Response(req.method === "HEAD" ? null : (xlsxBytes as unknown as Uint8Array), { status: 200, headers: { ...BASE_SECURITY_HEADERS,
+      return new Response(req.method === "HEAD" ? null : (xlsxBytes as unknown as BodyInit), { status: 200, headers: { ...BASE_SECURITY_HEADERS,
           "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${safeFile}"`,
           "content-length": String(xlsxBytes.byteLength), "cache-control": "no-store", }, }); }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v54/assets/bo-gddt-2025-4so-clean.png") {
       const pngBytes = getOfficialBoGddtCleanPngBytesV54(); if (!pngBytes) return json({ error: "missing official ministry template asset" }, 404);
-      return new Response(req.method === "HEAD" ? null : (pngBytes as unknown as Uint8Array), { status: 200, headers: { ...BASE_SECURITY_HEADERS,
+      return new Response(req.method === "HEAD" ? null : (pngBytes as unknown as BodyInit), { status: 200, headers: { ...BASE_SECURITY_HEADERS,
           "content-type": "image/png", "content-length": String(pngBytes.byteLength), "cache-control": "public, max-age=31536000, immutable", }, }); }
     const ministrySheetMatchV54 = /^\/api\/v54\/ministry-sheet\/([A-Za-z0-9_-]{4,24})$/i.exec(pathname);
     if ((req.method === "GET" || req.method === "HEAD") && ministrySheetMatchV54) { const codeParam = (ministrySheetMatchV54[1] ?? "QR2026").toUpperCase();
@@ -1006,25 +1159,65 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       return respondTextWithHeadParity(req, htmlDoc, 200, { ...BASE_SECURITY_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
       }); }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v54/student-backpack") {
-      const devId = url.searchParams.get("deviceSessionId") ?? undefined; const accKey = url.searchParams.get("studentAccountKey") ?? undefined;
-      return json(getStudentBackpackV54(rt.sqlite as any, { deviceSessionId: devId, studentAccountKey: accKey }), 200); }
+      const devId = url.searchParams.get("deviceSessionId") ?? undefined; const rawAcc = (url.searchParams.get("studentAccountKey") ?? "").trim();
+      let verifiedAcc: string | undefined = undefined;
+      if (rawAcc) {
+        const bpViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+        if (bpViewer.isOwner) { verifiedAcc = rawAcc; }
+        else if (bpViewer.role === "student" && bpViewer.studentId) {
+          const stRow = rt.sqlite.query("SELECT email FROM students WHERE id = ? LIMIT 1").get(bpViewer.studentId) as { email?: string } | null;
+          const stEm = String(stRow?.email ?? "").trim().toLowerCase();
+          if (rawAcc.toLowerCase() === stEm || rawAcc === String(bpViewer.studentId)) verifiedAcc = stEm || String(bpViewer.studentId);
+          else return json({ ok: false, error: "Không được truy cập Balo Đề của tài khoản khác." }, 403);
+        } else {
+          return json({ ok: false, error: "Vui lòng đăng nhập để xem Balo Đề theo tài khoản." }, 401);
+        }
+      }
+      return json(getStudentBackpackV54(rt.sqlite as any, { deviceSessionId: devId, studentAccountKey: verifiedAcc }), 200); }
     if (req.method === "POST" && pathname === "/api/v54/student-backpack/save") { let body: any = {};
       try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
+      const bpViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      let verifiedSaveAcc = "";
+      if (bpViewer.role === "student" && bpViewer.studentId) {
+        const stRow = rt.sqlite.query("SELECT email FROM students WHERE id = ? LIMIT 1").get(bpViewer.studentId) as { email?: string } | null;
+        verifiedSaveAcc = String(stRow?.email ?? "").trim().toLowerCase() || String(bpViewer.studentId);
+      } else if (bpViewer.isOwner) {
+        verifiedSaveAcc = String(body?.studentAccountKey ?? "").trim();
+      } else {
+        return json({ ok: false, error: "Vui lòng đăng nhập tài khoản học sinh để lưu vĩnh viễn vào Balo Đề." }, 401);
+      }
       const out = saveSheetToStudentBackpackV54(rt.sqlite as any, { code: String(body?.code ?? ""), deviceSessionId: String(body?.deviceSessionId ?? ""),
-        studentAccountKey: String(body?.studentAccountKey ?? ""), studentName: typeof body?.studentName === "string" ? body.studentName : undefined,
+        studentAccountKey: verifiedSaveAcc, studentName: typeof body?.studentName === "string" ? body.studentName : undefined,
         className: typeof body?.className === "string" ? body.className : undefined, }); if (!out.ok) return json({ ok: false, error: out.error }, out.status);
       return json(out, 200); }
-    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/teacher-contribute") { let body: any = {};
+    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/teacher-contribute") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v54_teacher_contribute`, 20, RATE_LIMIT_WINDOW_MS)) {
+        return json({ ok: false, error: "Bạn đóng góp đề quá nhanh. Vui lòng thử lại sau ít phút." }, 429);
+      }
+      const tcViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      if (tcViewer.role !== "teacher" && !tcViewer.isOwner) {
+        return json({ ok: false, error: "Chỉ Giáo viên đã đăng nhập mới có quyền đóng góp vào Két Đề Niêm Phong." }, 401);
+      }
+      let body: any = {};
       try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
       const mode: TeacherVaultModeV54 = body?.vaultMode === "PRIVATE_VAULT" ? "PRIVATE_VAULT" : "EMBARGO_NEXT_SEASON";
-      const out = contributeTeacherExamToEmbargoVaultV54(rt.sqlite as any, { ownerTeacherId: String(body?.ownerTeacherId ?? "teacher_default"), vaultMode: mode,
+      const ownerTid = tcViewer.isOwner ? "owner" : `teacher_${tcViewer.teacherId}`;
+      const out = contributeTeacherExamToEmbargoVaultV54(rt.sqlite as any, { ownerTeacherId: ownerTid, vaultMode: mode,
         subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined,
         gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined, examTitle: String(body?.examTitle ?? "Đề đóng góp Giáo viên"),
         embargoUntilIso: typeof body?.embargoUntilIso === "string" ? body.embargoUntilIso : undefined,
         questions: Array.isArray(body?.questions) ? body.questions : [], }); return json(out, 200); }
-    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/student-inquiry") { let body: any = {};
+    if (req.method === "POST" && pathname === "/api/v54/question-pipeline/student-inquiry") {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v54_student_inquiry`, 30, RATE_LIMIT_WINDOW_MS)) {
+        return json({ ok: false, error: "Bạn gửi truy vấn Radar câu hỏi quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      let body: any = {};
       try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
-      const out = inquireStudentQuestionAndDistillRadarV54(rt.sqlite as any, { promptText: String(body?.promptText ?? ""),
+      const promptStr = String(body?.promptText ?? "").trim().slice(0, 2500);
+      if (promptStr.length < 3) return json({ ok: false, error: "Nội dung câu hỏi cần tra cứu quá ngắn." }, 400);
+      const out = inquireStudentQuestionAndDistillRadarV54(rt.sqlite as any, { promptText: promptStr,
         gradeLabel: typeof body?.gradeLabel === "string" ? body.gradeLabel : undefined,
         subjectCode: typeof body?.subjectCode === "string" ? body.subjectCode : undefined,
         deviceSessionId: typeof body?.deviceSessionId === "string" ? body.deviceSessionId : undefined, });
@@ -1041,9 +1234,30 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
       const duo = getDuoSplitMatchPublicV53(rt.sqlite as any, duoGetMatchV53[1] ?? "", reqOrigin);
       if (!duo) return json({ ok: false, error: "Phòng ghép Gói Đôi không tồn tại." }, 404); return json(duo, 200); }
     const duoJoinMatchV53 = /^\/api\/v53\/duo-match\/([A-Za-z0-9_-]{4,20})\/join$/i.exec(pathname); if (req.method === "POST" && duoJoinMatchV53) {
+      const ip = clientIp(req);
+      if (rateLimitExceeded(`${ip}:v53_duo_join`, 15, RATE_LIMIT_WINDOW_MS)) {
+        return json({ ok: false, error: "Bạn thao tác ghép Gói Đôi quá nhanh. Hãy thử lại sau ít phút." }, 429);
+      }
+      const duoViewer = resolveMediaViewerW3({ req, sqlite: rt.sqlite, standaloneDir: STANDALONE_DIR });
+      if (duoViewer.role === "guest") {
+        return json({ ok: false, error: "Em vui lòng đăng nhập tài khoản học sinh để ghép Gói Đôi Bạn Cùng Tiến." }, 401);
+      }
       let body: any = {}; try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
-      const reqOrigin = resolveSafeCanonicalOriginV104(req); const joined = joinDuoSplitMatchV53(rt.sqlite as any, duoJoinMatchV53[1] ?? "",
-        typeof body?.partnerName === "string" ? body.partnerName : undefined, reqOrigin,);
+      let partnerName = typeof body?.partnerName === "string" ? body.partnerName.trim() : "";
+      if (!partnerName && duoViewer.studentId) {
+        const stRow = rt.sqlite.query("SELECT name FROM students WHERE id = ? LIMIT 1").get(duoViewer.studentId) as { name?: string } | null;
+        partnerName = String(stRow?.name ?? "").trim();
+      }
+      if (partnerName.length < 2) {
+        return json({ ok: false, error: "Vui lòng nhập họ tên người bạn ghép đôi (tối thiểu 2 ký tự)." }, 400);
+      }
+      const reqOrigin = resolveSafeCanonicalOriginV104(req);
+      const existingDuo = getDuoSplitMatchPublicV53(rt.sqlite as any, duoJoinMatchV53[1] ?? "", reqOrigin);
+      if (!existingDuo) return json({ ok: false, error: "Phòng ghép Gói Đôi không tồn tại." }, 404);
+      if (existingDuo.status === "matched" && existingDuo.partnerName) {
+        return json({ ok: false, error: "Phòng ghép Gói Đôi này đã đủ 2 bạn tham gia." }, 409);
+      }
+      const joined = joinDuoSplitMatchV53(rt.sqlite as any, duoJoinMatchV53[1] ?? "", partnerName, reqOrigin);
       if (!joined) return json({ ok: false, error: "Phòng ghép Gói Đôi không tồn tại." }, 404); return json(joined, 200); }
     if ((req.method === "GET" || req.method === "HEAD") && pathname === "/api/v53/wallet-nudge") {
       const actRaw = Number(url.searchParams.get("activatedAtMs") ?? "0"); const vwRaw = Number(url.searchParams.get("videosWatched") ?? "14");
@@ -1069,9 +1283,38 @@ const server = Bun.serve({ port: PORT, hostname: "0.0.0.0", async fetch(req) { c
     if ((req.method === "GET" || req.method === "HEAD") && parentReportGetMatchV53) { const pkgOverride = url.searchParams.get("pkg") || undefined;
       const rep = getParentDiagnosticReportPublicV53(rt.sqlite as any, parentReportGetMatchV53[1] ?? "", pkgOverride);
       if (!rep) return json({ ok: false, error: "Phiếu báo cáo phụ huynh không tồn tại." }, 404); return json(rep, 200); }
-    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/og-banner.svg" || pathname === "/og-banner.png")) {
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/og-banner.svg") {
       return respondTextWithHeadParity(req, buildOgBannerSvg(), 200, { ...BASE_SECURITY_HEADERS, "content-type": "image/svg+xml; charset=utf-8",
         "cache-control": "public, max-age=86400", }); }
+    if ((req.method === "GET" || req.method === "HEAD") && pathname === "/og-banner.png") {
+      for (const cand of [join(CLIENT_DIST, "og-banner.png"), join(STANDALONE_DIR, "client", "public", "og-banner.png")]) {
+        try {
+          if (existsSync(cand)) {
+            const pngBytes = readFileSync(cand);
+            return new Response(req.method === "HEAD" ? null : pngBytes, {
+              status: 200,
+              headers: { ...BASE_SECURITY_HEADERS, "content-type": "image/png", "content-length": String(pngBytes.byteLength), "cache-control": "public, max-age=86400" },
+            });
+          }
+        } catch {}
+      }
+      const fbPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAPUlEQVR4nO3OMQEAAAgDoJvc6FEOhJwEFN2bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg2wB8AAH4x94UAAAAAElFTkSuQmCC", "base64");
+      return new Response(req.method === "HEAD" ? null : fbPng, {
+        status: 200,
+        headers: { ...BASE_SECURITY_HEADERS, "content-type": "image/png", "content-length": String(fbPng.byteLength), "cache-control": "public, max-age=3600" },
+      });
+    }
+    if ((req.method === "GET" || req.method === "HEAD") && (pathname === "/manifest.json" || pathname === "/manifest.webmanifest")) {
+      let manifestJson = '{"name":"Học Gì Học Đi","short_name":"Học Gì Học Đi","start_url":"/","scope":"/","display":"standalone","lang":"vi","background_color":"#F4F5F3","theme_color":"#0B6B4F","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"/icon-512-maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}';
+      for (const mc of [join(CLIENT_DIST, "manifest.webmanifest"), join(STANDALONE_DIR, "client", "public", "manifest.webmanifest")]) {
+        try { if (existsSync(mc)) { manifestJson = readFileSync(mc, "utf8"); break; } } catch {}
+      }
+      return respondTextWithHeadParity(req, manifestJson, 200, {
+        ...BASE_SECURITY_HEADERS,
+        "content-type": "application/manifest+json; charset=utf-8",
+        "cache-control": "public, max-age=3600",
+      });
+    }
     if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/api/public/share-course/")) {
       const rawSlug = pathname.slice("/api/public/share-course/".length).replace(/\/+$/, ""); let decodedSlug = rawSlug; try {
         decodedSlug = decodeURIComponent(rawSlug); } catch { return json({ found: false, error: "Liên kết khóa học không hợp lệ." }, 404); }

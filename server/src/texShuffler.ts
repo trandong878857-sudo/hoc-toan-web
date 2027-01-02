@@ -36,12 +36,13 @@ export function buildZipBuffer(entries: { name: string; data: Uint8Array }[]): U
   const centralChunks: Uint8Array[] = []; let offset = 0; const encoder = new TextEncoder(); for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name); const raw = entry.data; const compressed = new Uint8Array(deflateRawSync(raw)); const crc = crc32(raw);
     const localHeader = new Uint8Array(30 + nameBytes.length); const lv = new DataView(localHeader.buffer); lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 8, true); lv.setUint16(10, 0, true); lv.setUint16(12, 0x21, true);
+    const nowZ = new Date(); const dTime = (nowZ.getHours() << 11) | (nowZ.getMinutes() << 5) | (nowZ.getSeconds() >> 1); const dDate = ((Math.max(1980, nowZ.getFullYear()) - 1980) << 9) | ((nowZ.getMonth() + 1) << 5) | nowZ.getDate();
+    lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 8, true); lv.setUint16(10, dTime, true); lv.setUint16(12, dDate, true);
     lv.setUint32(14, crc, true); lv.setUint32(18, compressed.length, true); lv.setUint32(22, raw.length, true); lv.setUint16(26, nameBytes.length, true);
     lv.setUint16(28, 0, true); localHeader.set(nameBytes, 30); localChunks.push(localHeader, compressed);
     const centralHeader = new Uint8Array(46 + nameBytes.length); const cv = new DataView(centralHeader.buffer); cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 8, true); cv.setUint16(12, 0, true);
-    cv.setUint16(14, 0x21, true); cv.setUint32(16, crc, true); cv.setUint32(20, compressed.length, true); cv.setUint32(24, raw.length, true);
+    cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true); cv.setUint16(10, 8, true); cv.setUint16(12, dTime, true);
+    cv.setUint16(14, dDate, true); cv.setUint32(16, crc, true); cv.setUint32(20, compressed.length, true); cv.setUint32(24, raw.length, true);
     cv.setUint16(28, nameBytes.length, true); cv.setUint16(30, 0, true); cv.setUint16(32, 0, true); cv.setUint16(34, 0, true); cv.setUint16(36, 0, true);
     cv.setUint32(38, 0, true); cv.setUint32(42, offset, true); centralHeader.set(nameBytes, 46); centralChunks.push(centralHeader);
     offset += localHeader.length + compressed.length; }
@@ -74,14 +75,25 @@ function stripTexComments(src: string): string { return src .split(/\r?\n/) .map
         if (line[i] === "%" && (i === 0 || line[i - 1] !== "\\")) { return line.slice(0, i); } }
       return line; }) .join("\n"); }
 function extractLoigiai(src: string): { withoutSolution: string; solutionTex: string; inlineAnswerHint: string | null } { let working = src;
-  let solutionTex = ""; let inlineAnswerHint: string | null = null; const lgToken = "loigiai"; const cmdPos = working.indexOf(lgToken); if (cmdPos > 0) {
-    const afterPos = cmdPos + lgToken.length; const nextCh = working[afterPos] ?? ""; if (!/[A-Za-z]/.test(nextCh)) {
-      const g = readBraceGroup(working, afterPos); if (g) { solutionTex = g.content.trim();
-        working = `${working.slice(0, cmdPos - 1)}${working.slice(g.end)}`.trim(); } } }
-  const boldLg = "textbf{Lời giải:}"; const lgPos = working.lastIndexOf(boldLg); if (lgPos > 0) {
-    if (!solutionTex) solutionTex = working.slice(lgPos + boldLg.length).trim(); working = working.slice(0, lgPos - 1).trim(); }
-  const boldDa = "textbf{Đáp án:}"; const daPos = working.lastIndexOf(boldDa); if (daPos > 0) { const rawAns = working.slice(daPos + boldDa.length).trim();
-    inlineAnswerHint = rawAns.replace(/[^0-9A-Za-zÀ-ỹ,.;:+() -]+$/g, "").trim(); working = working.slice(0, daPos - 1).trim(); }
+  let solutionTex = ""; let inlineAnswerHint: string | null = null; const lgMatch = /\\loigiai(?![A-Za-z])/.exec(working);
+  if (lgMatch && lgMatch.index >= 0) {
+    const afterPos = lgMatch.index + lgMatch[0].length;
+    const g = readBraceGroup(working, afterPos);
+    if (g) { solutionTex = g.content.trim(); working = `${working.slice(0, lgMatch.index)}${working.slice(g.end)}`.trim(); }
+  }
+  const boldLg = "\\textbf{Lời giải:}"; const lgRe = new RegExp(boldLg, "g"); let lastLgMatch: RegExpExecArray | null = null; let mLg: RegExpExecArray | null;
+  while ((mLg = lgRe.exec(working)) !== null) lastLgMatch = mLg;
+  if (lastLgMatch && lastLgMatch.index >= 0) {
+    if (!solutionTex) solutionTex = working.slice(lastLgMatch.index + lastLgMatch[0].length).trim();
+    working = working.slice(0, lastLgMatch.index).trim();
+  }
+  const boldDa = "\\textbf{Đáp án:}"; const daRe = new RegExp(boldDa, "g"); let lastDaMatch: RegExpExecArray | null = null; let mDa: RegExpExecArray | null;
+  while ((mDa = daRe.exec(working)) !== null) lastDaMatch = mDa;
+  if (lastDaMatch && lastDaMatch.index >= 0) {
+    const rawAns = working.slice(lastDaMatch.index + lastDaMatch[0].length).trim();
+    inlineAnswerHint = rawAns.replace(/[^0-9A-Za-zÀ-ỹ,.;:+() -]+$/g, "").trim();
+    working = working.slice(0, lastDaMatch.index).trim();
+  }
   return { withoutSolution: working, solutionTex, inlineAnswerHint }; }
 function normalizeInlineTfAnswer(hint: string | null): string | null { if (!hint) return null; const letters: string[] = [];
   const cleaned = hint.replace(/[abcd][.):-]/gi, " "); for (const tok of cleaned.split(/[ ,;|]+/)) { const up = tok.trim().toUpperCase();

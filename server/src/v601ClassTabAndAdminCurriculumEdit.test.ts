@@ -30,7 +30,7 @@ describe("V6.0.1 — Thẻ Trên lớp cho HS chưa mua khóa & Admin sửa Vide
     } as any);
     const dash = await Actions.getStudentDashboardBySession.handler(guestCtx, { sessionToken: reg.sessionToken });
     expect(dash.enrolled).toBe(false);
-    expect(dash.profile.entitlements!.showClassTab).toBe(true);
+    expect(dash.profile.entitlements?.showClassTab).toBe(true);
     const lobby = getClassroomTwoZoneLobbyV4(sqlite as any, { studentGrade: "12", enrolledCourseIds: [] });
     expect(lobby.zone1ActiveCourses.length).toBe(0);
     expect(lobby.zone2DiscoverCourses.length).toBeGreaterThanOrEqual(6);

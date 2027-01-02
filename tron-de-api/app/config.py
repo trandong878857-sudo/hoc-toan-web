@@ -42,7 +42,8 @@ class Settings:
     # số đề tối đa 1 lần gọi
     max_versions: int = int(os.getenv("TRONDE_MAX_VERSIONS", "50"))
 
-    cors_origins: list[str] = [o.strip() for o in os.getenv("TRONDE_CORS", "*").split(",") if o.strip()]
+    cors_origins: list[str] = [o.strip() for o in os.getenv("TRONDE_CORS", "https://hocgihocdi.online,https://www.hocgihocdi.online,http://127.0.0.1:3000,http://localhost:3000").split(",") if o.strip()]
+    allow_public_unauth: bool = _bool("TRONDE_ALLOW_PUBLIC_UNAUTH", False)
 
     debug: bool = _bool("TRONDE_DEBUG", False)
 

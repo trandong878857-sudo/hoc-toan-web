@@ -39,7 +39,7 @@ const SUPPORTED_TIKZ_ENVS = new Set(["tikzpicture", "scope", "axis", "semilogxax
   /\\ps(?:set|line|plot|frame|circle|arc|grid|axes|dot|polygon|curve)\b/i, /\\chemfig\b/i, /\\pgfplotstableread\b/i, /\\addplot\s+table\s+file\b/i,
   /\\tdplotsetmaincoords\b/i, /\\tdplotdrawarc\b/i, /\\tdplotsetrotatedcoords\b/i, /\\tz(?:axes|fn|dot|line|node|plot)\b/i, /\\gnuplot\b/i,];
 export function extractTikzBlocksFromTex(texts: Array<string | null | undefined>): string[] { const blocks: string[] = []; for (const raw of texts) {
-    if (!raw || (!raw.includes("tikzpicture") && !raw.includes("@@TIKZ@@"))) continue; let working = raw; const markerRe = /@@TIKZ@@([\s\S]*?)@@\/TIKZ@@/g;
+    if (!raw || (!raw.includes("tikzpicture") && !raw.includes("@@TIKZ@@"))) continue; let working = raw; const markerRe = /@@TIKZ@@([\s\S]*?)@@(?:END_TIKZ|\/TIKZ)@@/g;
     working = working.replace(markerRe, (_m, inner: string) => { const trimmed = inner.trim(); if (trimmed) blocks.push(trimmed); return " "; });
     if (working.includes("@@TIKZ@@")) { const idx = working.indexOf("@@TIKZ@@"); blocks.push(working.slice(idx)); continue; }
     const envRe = /\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/g; let match: RegExpExecArray | null; while ((match = envRe.exec(working)) !== null) {
@@ -146,10 +146,10 @@ export function validateSingleTikzBlock(rawBlock: string, blockIndex = 0): TikzI
     const svg = tikzToSvg(trimmed); const svgIssue = inspectRenderedTikzSvg(svg, blockIndex); if (svgIssue) { issues.push(svgIssue); } }
   return issues; }
 const tikzBlockCacheV60 = new Map<string, TikzIssue[]>();
-const NO_TIKZ_RES_V60: TikzValidationResult = { hasTikz: false, blockCount: 0, status: "no_tikz", ok: true, issues: [] }; void NO_TIKZ_RES_V60;
+const NO_TIKZ_RES_V60: TikzValidationResult = { hasTikz: false, blockCount: 0, status: "no_tikz", ok: true, issues: [] };
 export function validateQuestionTikz(fields: { promptTex?: string | null; sharedStemTex?: string | null; options?: Array<string | null | undefined>;
   explanationTex?: string | null; }): TikzValidationResult { const texts: Array<string | null | undefined> = [fields.sharedStemTex, fields.promptTex,
     ...(fields.options ?? []), fields.explanationTex,]; const blocks = extractTikzBlocksFromTex(texts); if (blocks.length === 0) {
-    return { hasTikz: false, blockCount: 0, status: "no_tikz", ok: true, issues: [] }; }
+    return NO_TIKZ_RES_V60; }
   const issues: TikzIssue[] = []; blocks.forEach((block, idx) => { const ck = `${idx}:${block}`; let cached = tikzBlockCacheV60.get(ck); if (!cached) { cached = validateSingleTikzBlock(block, idx); if (tikzBlockCacheV60.size >= 4096) { const fk = tikzBlockCacheV60.keys().next().value; if (fk !== undefined) tikzBlockCacheV60.delete(fk); } tikzBlockCacheV60.set(ck, cached); } issues.push(...cached); }); return { hasTikz: true,
     blockCount: blocks.length, status: issues.length === 0 ? "pass" : "needs_review", ok: issues.length === 0, issues, }; }
