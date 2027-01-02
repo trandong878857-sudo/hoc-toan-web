@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"; import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"; import { api } from "./api";
-import { PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter"; import { QrCodeImage } from "./QrCode";
+import { PersonalDataConsentCheckbox, REVIEW_BLOCK_FALLBACK_MESSAGE, usePublicComplianceConfig, } from "./LegalFooter"; import { buildVietQrPayload } from "../../server/src/vietqr"; import { QrCodeImage } from "./QrCode";
 import { toast } from "./Toast"; import { useEscapeDismiss } from "./useEscapeDismiss";
 const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString("vi-VN")} đ`; const BUYER_EMAIL_CACHE_KEY = "ht-showroom-buyer-email";
 const ORDER_CLAIM_PREFIX = "ht-v36-claim-"; function readCachedEmail(): string { try { return window.localStorage.getItem(BUYER_EMAIL_CACHE_KEY) ?? "";
@@ -14,10 +14,12 @@ export async function invalidateAllEnrollmentAndClassroomQueriesV43(queryClient:
       : queryClient.invalidateQueries({ queryKey: ["course-learner"] }), queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["student-dashboard-session"] }), queryClient.invalidateQueries({ queryKey: ["workspace"] }),]); }
 function writeCachedEmail(email: string): void { try { if (email) window.localStorage.setItem(BUYER_EMAIL_CACHE_KEY, email.trim().toLowerCase()); } catch {} }
-export function saveOrderClaimTokenLocalV36(orderCode: string, claimToken: string): void { try { if (orderCode && claimToken) {
-      window.localStorage.setItem(`${ORDER_CLAIM_PREFIX}${orderCode.toUpperCase()}`, claimToken); } } catch {} }
-export function readOrderClaimTokenLocalV36(orderCode: string): string { try {
-    return window.localStorage.getItem(`${ORDER_CLAIM_PREFIX}${orderCode.toUpperCase()}`) ?? ""; } catch { return ""; } }
+export function saveOrderClaimTokenLocalV36(orderCode: string, claimToken: string): void { if (!orderCode || !claimToken) return;
+  const code = orderCode.toUpperCase(); try { window.localStorage.setItem(`${ORDER_CLAIM_PREFIX}${code}`, claimToken); } catch {}
+  try { window.sessionStorage.setItem(`ht-claim-${code}`, claimToken); } catch {} }
+export function readOrderClaimTokenLocalV36(orderCode: string): string { const code = (orderCode || "").toUpperCase();
+  try { const v = window.localStorage.getItem(`${ORDER_CLAIM_PREFIX}${code}`); if (v) return v; } catch {}
+  try { return window.sessionStorage.getItem(`ht-claim-${code}`) ?? window.sessionStorage.getItem(`ht-claim-${orderCode}`) ?? ""; } catch { return ""; } }
 export function parseDedicatedCheckoutRouteV36(pathname: string): string | null { const clean = (pathname || "").replace(/\/+$/, "");
   const m = /^\/thanh-toan\/([A-Za-z0-9_-]{3,40})$/i.exec(clean); return m?.[1] ? m[1].toUpperCase() : null; }
 export interface CheckoutUiClientV36 { openDedicatedPage: boolean; enableCreditCardCheckout: boolean; showAccountHolderOnCheckout: boolean;
@@ -25,7 +27,7 @@ export interface CheckoutUiClientV36 { openDedicatedPage: boolean; enableCreditC
   pageSubtitle: string; pendingStatusText: string; paidStatusText: string; keepContentNotice: string; qrScanHintText: string; supportContactText: string; }
 export interface V34CheckoutTarget { targetKind: "course" | "bundle"; targetId: number; title: string; tier: "basic" | "advanced";
   orderPurpose: "new_purchase" | "tier_upgrade" | "bundle_purchase"; duoAvailable: boolean; basePriceVnd: number; duoPriceVnd: number; gradeHint: string;
-  tripwireTarget?: "tn" | "vact" | "hsca" | "sat" | "sgk" | "toan_12" | "toan_11" | "toan_10"; }
+  tripwireTarget?: "tn" | "vact" | "hsca" | "sat" | "sgk" | "toan_10" | "toan_11" | "toan_12"; }
 function RedVVietQrOverlay({ value, size = 256, alt }: { value: string; size?: number; alt: string }) { return (
     <div style={{ position: "relative", width: size, height: size, display: "inline-block" }}>
       <QrCodeImage payload={value} size={size} alt={alt} />
@@ -227,11 +229,13 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                             style={{ padding: "6px 14px", fontSize: 14 }}
                             onClick={async () => { const clean = emailDraft.trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
                                 toast.error("Email chưa đúng định dạng."); return; }
-                              const r = await fetch("/api/showroom/update-order-email", { method: "POST",
-                                headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({
-                                  orderCode: data.orderCode, claimToken, newEmail: clean, }), }); if (r.ok) { writeCachedEmail(clean); setEditingEmail(false);
-                                toast.success("Đã cập nhật email nhận khóa học!");
-                                await queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] }); } }}
+                              try { const r = await fetch("/api/showroom/update-order-email", { method: "POST",
+                                  headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({
+                                    orderCode: data.orderCode, claimToken, newEmail: clean, }), }); if (r.ok) { writeCachedEmail(clean); setEditingEmail(false);
+                                  toast.success("Đã cập nhật email nhận khóa học!");
+                                  await queryClient.invalidateQueries({ queryKey: ["public-checkout-order-v36", orderCode] });
+                                } else { const j = await r.json().catch(() => ({})); toast.error(j?.error || "Chưa cập nhật được email nhận khóa học."); }
+                              } catch { toast.error("Lỗi kết nối mạng khi cập nhật email. Vui lòng thử lại."); } }}
                           >
                             Lưu
                           </button>
@@ -293,10 +297,12 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                   style={{ fontSize: 15, padding: "9px 18px" }}
                   onClick={async () => { if (invName.trim().length < 2 || !invEmail.includes("@")) {
                       toast.error("Hãy nhập Họ tên/Đơn vị và Email nhận hóa đơn."); return; }
-                    const r = await fetch("/api/showroom/invoice-request", { method: "POST",
-                      headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ orderCode: data.orderCode,
-                        claimToken, buyerName: invName.trim(), taxCode: invTaxCode.trim(), address: invAddress.trim(), receiverEmail: invEmail.trim(), }), });
-                    if (r.ok) { setInvSaved(true); setShowInvoiceForm(false); toast.success("Đã ghi nhận thông tin xuất hóa đơn điện tử!"); } }}
+                    try { const r = await fetch("/api/showroom/invoice-request", { method: "POST",
+                        headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ orderCode: data.orderCode,
+                          claimToken, buyerName: invName.trim(), taxCode: invTaxCode.trim(), address: invAddress.trim(), receiverEmail: invEmail.trim(), }), });
+                      if (r.ok) { setInvSaved(true); setShowInvoiceForm(false); toast.success("Đã ghi nhận thông tin xuất hóa đơn điện tử!");
+                      } else { const j = await r.json().catch(() => ({})); toast.error(j?.error || "Chưa lưu được thông tin xuất hóa đơn."); }
+                    } catch { toast.error("Lỗi kết nối mạng khi lưu thông tin hóa đơn. Vui lòng thử lại."); } }}
                 >
                   Lưu thông tin hóa đơn
                 </button>
@@ -414,7 +420,7 @@ export function DedicatedOrderCheckoutPageV36({ orderCode, onNavigate, onUnlocke
                           style={{ width: 296, maxWidth: "100%", height: "auto", objectFit: "contain", display: "block", borderRadius: 8, }}
                           onError={() => setQrStep((prev) => (prev === 0 ? 1 : 2))}
                         />) : (<RedVVietQrOverlay
-                          value={`${data.bank.bankSlug}|${data.bank.accountNumber}|${data.amountVnd}|${data.orderCode}`}
+                          value={(() => { try { return buildVietQrPayload({ bin: data.bank.bankBin, accountNumber: data.bank.accountNumber, amount: Math.max(1, Math.round(data.amountVnd)), purpose: data.orderCode.slice(0, 25) }); } catch { return `${data.bank.bankSlug}|${data.bank.accountNumber}|${data.amountVnd}|${data.orderCode}`; } })()}
                           size={260}
                           alt={`Mã QR đơn ${data.orderCode}`}
                         />)}
