@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 /**
  * V6.0.4 — Bộ 20 Đề Thi V-SAT Môn Toán Chuẩn Cấu Trúc Trên Máy Tính (25 câu / 90 phút / 150 điểm)
  * - VSAT-01 (MIỄN PHÍ 100%): Đề minh họa chính thức V-SAT môn Toán (Trung tâm Khảo thí Quốc gia - Bộ GD&ĐT / ĐH Cần Thơ / ĐH Đồng Tháp).
@@ -36,7 +37,7 @@ let cachedVsatExamsV604: VsatSeedExamV604[] | null = null;
 export function getVsat20ExamsDataV604(): VsatSeedExamV604[] {
   if (!cachedVsatExamsV604) {
     const raw = readFileSync(new URL("./vsat20ExamsDataV604.json", import.meta.url), "utf8");
-    cachedVsatExamsV604 = JSON.parse(raw) as VsatSeedExamV604[];
+    cachedVsatExamsV604 = safeParseJsonV605(raw) as VsatSeedExamV604[];
   }
   return cachedVsatExamsV604;
 }
@@ -91,7 +92,7 @@ export function ensureVsat20ExamsAndPackSeededDb(
         seededQuestions: 0,
         freeExamId: freeRow?.id ? Number(freeRow.id) : null,
       };
-    } catch {}
+    } catch (_errV605) { recordHandledCatchV605(_errV605); }
   }
   if (!hasTbl(db, "library_exams") || !hasTbl(db, "library_exam_questions")) {
     return { courseId: null, seededExams: 0, seededQuestions: 0, freeExamId: null };
