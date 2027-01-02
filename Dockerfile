@@ -32,7 +32,9 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY --chown=10001:10001 . .
-RUN bun run build:client
+RUN bun run build:client \
+  && chown -R 10001:10001 /app/client/dist /app/client/public \
+  && chmod -R a+rX /app/client/dist /app/client/public
 
 ENV PORT=3000 \
     openin_any=p \

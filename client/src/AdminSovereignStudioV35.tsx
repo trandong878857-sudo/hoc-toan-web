@@ -37,16 +37,17 @@ async function cmsFetch<T = unknown>(path: string, body?: Record<string, unknown
       throw new Error("Tải dữ liệu quản trị quá 15 giây. Vui lòng bấm Thử lại."); }
     throw err; } finally { clearTimeout(timerId); } }
 const originalLeafTextMapV36 = new WeakMap<Text, string>(); const lastAppliedLeafTextMapV36 = new WeakMap<Text, string>();
-function applyCustomTextMapSafelyToDomV36(map: Record<string, string> | undefined): void { if (typeof document === "undefined" || !document.body) return;
+function applyCustomTextMapSafelyToDomV36(map: Record<string, string> | undefined, rootNode?: Node | null): void {
+  const root = rootNode ?? (typeof document !== "undefined" ? document.body : null); if (typeof document === "undefined" || !root) return;
   const entries = map ? Object.entries(map).filter(([k, v]) => k.trim().length > 0 && k !== v) : []; const exactLookup = new Map<string, string>(entries);
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node = walker.nextNode() as Text | null; while (node) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let node = (root.nodeType === Node.TEXT_NODE ? (root as Text) : walker.nextNode() as Text | null); while (node) {
     const curNode = node; node = walker.nextNode() as Text | null; const parent = curNode.parentElement; if (!parent) continue; const tag = parent.tagName; if (
       tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA" || tag === "INPUT" || tag === "NOSCRIPT" || tag === "CODE") { continue; }
     if (parent.closest("[data-ht-admin-no-replace='1']") || parent.closest(".katex")) { continue; }
     const currentVal = curNode.nodeValue ?? ""; const lastApplied = lastAppliedLeafTextMapV36.get(curNode);
     if (lastApplied === undefined || currentVal !== lastApplied) { originalLeafTextMapV36.set(curNode, currentVal); }
     const origVal = originalLeafTextMapV36.get(curNode) ?? currentVal; const trimmedOrig = origVal.trim(); if (!trimmedOrig) continue;
-    const replacement = exactLookup.get(trimmedOrig); if (replacement !== undefined) { const nextVal = origVal.replace(trimmedOrig, replacement);
+    const replacement = exactLookup.get(trimmedOrig); if (replacement !== undefined) { const nextVal = origVal.replace(trimmedOrig, () => replacement);
       if (curNode.nodeValue !== nextVal) { curNode.nodeValue = nextVal; }
       lastAppliedLeafTextMapV36.set(curNode, nextVal); } else if (lastApplied !== undefined && curNode.nodeValue === lastApplied) { curNode.nodeValue = origVal;
       lastAppliedLeafTextMapV36.delete(curNode); } } }
@@ -74,8 +75,11 @@ export function useStorefrontUiConfigV35() { const q = useQuery({ queryKey: ["sh
     if (cssText) { if (!customSt) { customSt = document.createElement("style"); customSt.id = "ht-v36-owner-custom-css"; document.head.appendChild(customSt); }
       customSt.textContent = cssText; } else if (customSt) { customSt.textContent = ""; } }, [q.data?.customCss]); useEffect(() => {
     if (typeof document === "undefined" || !document.body) return; const textMap = q.data?.customTextMap; applyCustomTextMapSafelyToDomV36(textMap);
-    if (!textMap || Object.keys(textMap).length === 0) return; let rafId = 0; const obs = new MutationObserver(() => { if (rafId) return;
-      rafId = window.requestAnimationFrame(() => { rafId = 0; applyCustomTextMapSafelyToDomV36(textMap); }); });
+    if (!textMap || Object.keys(textMap).length === 0) return; let rafId = 0; const pendingRoots = new Set<Node>();
+    const obs = new MutationObserver((muts) => { for (const m of muts) { for (let i = 0; i < m.addedNodes.length; i++) pendingRoots.add(m.addedNodes[i]!); }
+      if (!pendingRoots.size || rafId) return;
+      rafId = window.requestAnimationFrame(() => { rafId = 0; const roots = [...pendingRoots]; pendingRoots.clear();
+        for (const r of roots) { if (r.isConnected) applyCustomTextMapSafelyToDomV36(textMap, r); } }); });
     obs.observe(document.body, { childList: true, subtree: true }); return () => { obs.disconnect(); if (rafId) window.cancelAnimationFrame(rafId); };
   }, [q.data?.customTextMap]); return q; }
 export function LegalPolicyPageWithOwnerOverrideV36({ slug, onNavigate, FallbackComponent, }: { slug: string; onNavigate: (nextPath: string) => void;
@@ -149,8 +153,7 @@ export function AdminSovereignStudioV35({ initialTab = "orders", onOpenLegacyCou
         recentEnrollments: Array<{ enrollment_id: number; student_id: number; student_name: string; student_email: string; course_id: number;
           course_title: string; enrolled_tier: string; created_at: number; }>; uiConfig: StorefrontUiConfigClientV35; }>("bootstrap"), }); useEffect(() => {
     if (bootQuery.data?.uiConfig && !uiDraft) { setUiDraft(bootQuery.data.uiConfig); } }, [bootQuery.data?.uiConfig, uiDraft]); const examPacksList = useMemo(
-    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind !== "tripwire_pack"), [bootQuery.data],); const twoTierCoursesList = useMemo(
-    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind === "course_2tier"), [bootQuery.data],); void twoTierCoursesList; useEffect(() => {
+    () => (bootQuery.data?.courses ?? []).filter((c) => c.productKind !== "tripwire_pack"), [bootQuery.data],); useEffect(() => {
     if (!selectedPackId && examPacksList.length > 0) { const realExamPack =
         examPacksList.find((c) => c.productKind === "exam_pack" && Number(c.priceVnd ?? 0) > 0) ??
         examPacksList.find((c) => c.productKind !== "tripwire_pack") ?? examPacksList[0]!; setSelectedPackId(realExamPack.id); }

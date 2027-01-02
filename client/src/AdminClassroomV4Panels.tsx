@@ -1,3 +1,4 @@
+import { AdminFeedbackPanel } from "./StudentFeedbackModal";
 import { useEffect, useMemo, useState } from "react"; import { LessonStudyPlayer } from "./LessonStudyPlayer"; import { MathText } from "./MathText";
 import { toast } from "./Toast"; async function adminV4Fetch(path: string, init?: RequestInit): Promise<any> {
   const res = await fetch(`/api/docx-shuffle/admin/cms/${path}`, { credentials: "include",
@@ -1732,6 +1733,7 @@ export function AdminTab4CurriculumStudioV4({ courses, selectedCourseIdProp, onS
         </div>) : null}
     </div>); }
 export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ id: number; title: string; priceVnd?: number }> }) {
+  const [subTabV603, setSubTabV603] = useState<"roster_inbox" | "video_comments" | "school_schedules">("roster_inbox");
   const [filterCourseId, setFilterCourseId] = useState<number>(0); const [onlyLateGte3, setOnlyLateGte3] = useState(false);
   const [data, setData] = useState<any>(null); const [payCfg, setPayCfg] = useState<{ storeSafeMode: boolean; returningStudentDiscountPct: number }>({
     storeSafeMode: false, returningStudentDiscountPct: 15, }); const [discountInput, setDiscountInput] = useState<number>(15);
@@ -1772,6 +1774,18 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
           ? "Đã cập nhật đồng bộ câu hỏi (Ngân hàng + Đề + Bài học) & đóng báo lỗi!"
           : "Đã phản hồi và đóng báo lỗi!",); setQuickFixReport(null); await loadAll(); } catch (err: any) { toast.fromError(err, "Không xử lý được báo lỗi"); }
   }; return (<div style={{ display: "grid", gap: 16 }}>
+      <nav style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: 6, borderRadius: 12, background: "#f1f5f9", border: "1px solid #cbd5e1" }} aria-label="Phân mục Học viên, Bình luận Video và Lịch thi trường">
+        <button type="button" className={subTabV603 === "roster_inbox" ? "primary" : "secondary"} style={{ fontSize: 12.5 }} onClick={() => setSubTabV603("roster_inbox")}>
+          👩‍🎓 Học viên &amp; Báo lỗi câu hỏi ({data?.openReportCount ?? 0})
+        </button>
+        <button type="button" className={subTabV603 === "video_comments" ? "primary" : "secondary"} style={{ fontSize: 12.5 }} onClick={() => setSubTabV603("video_comments")}>
+          💬 Bình luận Video
+        </button>
+        <button type="button" className={subTabV603 === "school_schedules" ? "primary" : "secondary"} style={{ fontSize: 12.5 }} onClick={() => setSubTabV603("school_schedules")}>
+          📅 Lịch thi các trường THPT
+        </button>
+      </nav>
+      {subTabV603 === "video_comments" ? (<AdminFeedbackPanel isOwner={true} initialTab="comments" />) : subTabV603 === "school_schedules" ? (<AdminFeedbackPanel isOwner={true} initialTab="schedules" />) : (<>
       { }
       <section
         style={{ padding: 14, borderRadius: 14, border: "1.5px solid #cbd5e1", background: "#f8fafc", display: "flex", justifyContent: "space-between",
@@ -2034,7 +2048,8 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                         </span>) : st.missedSessions > 0 ? (<span style={{ color: "#d97706", fontWeight: 700 }}>Chậm {st.missedSessions} buổi</span>) : (
                         <span style={{ color: "#059669", fontWeight: 700 }}>✓ Đúng tiến độ</span>)}
                     </td>
-                    <td style={{ padding: 8, textAlign: "right", whiteSpace: "nowrap" }}>
+                    <td style={{ padding: 8, textAlign: "right" }}>
+                      <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 6, justifyContent: "flex-end" }}>
                       <button
                         type="button"
                         className="secondary"
@@ -2063,10 +2078,12 @@ export function AdminTab8RosterAndErrorInboxV4({ courses }: { courses: Array<{ i
                       >
                         Thu hồi
                       </button>
+                      </div>
                     </td>
                   </tr>))}
               </tbody>
             </table>
           </div>)}
       </section>
+      </>)}
     </div>); }
