@@ -1,3 +1,4 @@
+import { selectColsSqlRawV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; import { syncOwnerBankConfigUnifiedDb } from "./policy/w2DataAndCatalog"; import { VIETQR_BANKS } from "./vietqr";
 export type CommerceMode = "live" | "review" | "hidden"; export type LegalEntityType = "Hộ kinh doanh" | "Doanh nghiệp";
 export const REVIEW_PAYMENT_BLOCK_MESSAGE =
@@ -53,7 +54,7 @@ export function ensureComplianceSchema(db: unknown): void { if (!db || typeof db
         force_casio_in_review INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL DEFAULT 0
       )
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   for (const alterSql of [sql`ALTER TABLE site_compliance_settings ADD COLUMN commerce_mode TEXT NOT NULL DEFAULT 'review'`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN enable_student_plus_sales INTEGER NOT NULL DEFAULT 1`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN enable_teacher_plan_sales INTEGER NOT NULL DEFAULT 1`,
@@ -80,11 +81,11 @@ export function ensureComplianceSchema(db: unknown): void { if (!db || typeof db
     sql`ALTER TABLE site_compliance_settings ADD COLUMN bct_custom_html TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN enable_casio_emulator INTEGER NOT NULL DEFAULT 1`,
     sql`ALTER TABLE site_compliance_settings ADD COLUMN force_casio_in_review INTEGER NOT NULL DEFAULT 0`,
-    sql`ALTER TABLE site_compliance_settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,]) { try { d.run(alterSql); } catch { } }
+    sql`ALTER TABLE site_compliance_settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`,]) { try { d.run(alterSql); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   try { const now = Date.now(); d.run(sql`
       INSERT OR IGNORE INTO site_compliance_settings (id, commerce_mode, updated_at)
       VALUES (1, 'review', ${now})
-    `); } catch { }
+    `); } catch (_errV605) { recordHandledCatchV605(_errV605); }
   initializedDbs.add(db); }
 export function isValidOnlineGovUrl(rawUrl: string): boolean { const trimmed = (rawUrl ?? "").trim(); if (!trimmed) return false; try {
     const parsed = new URL(trimmed); const host = parsed.hostname.toLowerCase(); return ((parsed.protocol === "http:" || parsed.protocol === "https:") &&
@@ -135,7 +136,7 @@ function rowToConfig(row: ComplianceRow | undefined): SiteComplianceConfig { if 
     forceCasioInReview: row.force_casio_in_review !== undefined ? Boolean(row.force_casio_in_review) : false, updatedAt: Number(row.updated_at) || 0, }; }
 export function getComplianceIfInitialized(db: unknown): SiteComplianceConfig | null { if (!db || typeof db !== "object") return null;
   if (!tableExists(db, "site_compliance_settings")) return null;
-  const row = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0]; return rowToConfig(row); }
+  const row = dbAll<ComplianceRow>(db, sql`SELECT ${selectColsSqlRawV605(db, "site_compliance_settings")} FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0]; return rowToConfig(row); }
 const PLACEHOLDER_IDENTITY_RE = /đang\s*cập\s*nhật|chưa\s*cập\s*nhật|placeholder|todo/i; export const COMPLIANCE_LIVE_REQUIRED_FIELDS: ReadonlyArray<{ key:
     | "legalName" | "registrationNumber" | "taxCode" | "registeredAddress" | "representativeName" | "contactPhone" | "contactEmail" | "bankBin" | "bankName"
     | "bankAccountNumber" | "bankAccountHolder"; label: string; }> = [{ key: "legalName", label: "Tên đầy đủ trên Giấy chứng nhận ĐKKD" },
@@ -168,14 +169,14 @@ function isProductionLiveComplianceDb(db: unknown): boolean { if (process.env.HG
   if (!db || typeof db !== "object") return false; if (!tableExists(db, "system_identity")) return false; const r = dbAll<{ db_role?: string }>(db,
     sql`SELECT db_role FROM system_identity WHERE id = 1 LIMIT 1`,)[0]; return String(r?.db_role ?? "") === "production_live"; }
 export function getSiteComplianceConfig(db: unknown): SiteComplianceConfig { ensureComplianceSchema(db);
-  const row = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0]; const cfg = rowToConfig(row); if (
+  const row = dbAll<ComplianceRow>(db, sql`SELECT ${selectColsSqlRawV605(db, "site_compliance_settings")} FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0]; const cfg = rowToConfig(row); if (
     cfg.commerceMode === "live" && (hasExplicitIdentityPlaceholder(cfg) || (isProductionLiveComplianceDb(db) && isPhase1SellerIdentityIncomplete(cfg)))) {
     const now = Date.now(); try { const d = db as AnyDrizzleDb; if (typeof d?.run === "function") { d.run(
-          sql`UPDATE site_compliance_settings SET commerce_mode = 'review', updated_at = ${now} WHERE id = 1 AND commerce_mode = 'live'`,); } } catch { }
+          sql`UPDATE site_compliance_settings SET commerce_mode = 'review', updated_at = ${now} WHERE id = 1 AND commerce_mode = 'live'`,); } } catch (_errV605) { recordHandledCatchV605(_errV605); }
     return { ...cfg, commerceMode: "review" }; }
   return cfg; }
 export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfigPatch): SiteComplianceConfig { ensureComplianceSchema(db);
-  const rawCurrentRow = dbAll<ComplianceRow>(db, sql`SELECT * FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0];
+  const rawCurrentRow = dbAll<ComplianceRow>(db, sql`SELECT ${selectColsSqlRawV605(db, "site_compliance_settings")} FROM site_compliance_settings WHERE id = 1 LIMIT 1`)[0];
   const current = rowToConfig(rawCurrentRow); const d = db as AnyDrizzleDb; const nextCommerceMode =
     patch.commerceMode !== undefined ? normalizeCommerceMode(patch.commerceMode) : current.commerceMode; const nextEnableStudentPlus =
     patch.enableStudentPlusSales !== undefined ? Boolean(patch.enableStudentPlusSales) : current.enableStudentPlusSales; const nextEnableTeacherPlan =
@@ -268,7 +269,7 @@ export function saveSiteComplianceConfig(db: unknown, patch: SaveComplianceConfi
           bank_account_number = excluded.bank_account_number,
           bank_account_holder = excluded.bank_account_holder,
           updated_at = excluded.updated_at
-      `); } catch {} }
+      `); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   return getSiteComplianceConfig(db); }
 export function assertCompliancePaymentAllowed(db: unknown, product: "student_plus" | "teacher_plan" | "course",): SiteComplianceConfig {
   const cfg = getSiteComplianceConfig(db); if (cfg.commerceMode === "hidden") { throw new Error(HIDDEN_PAYMENT_BLOCK_MESSAGE); }

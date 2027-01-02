@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { existsSync, readFileSync } from "node:fs"; import { resolve } from "node:path"; import type { ChapterSeedV4, DynamicEssayTemplateSeedV4, LessonSeedV4,
   MandatoryQuestionSeedV4, } from "./classroomV4CurriculumSeed"; import type { SqliteDbLike } from "./lessonStudyPlayerService"; interface ManifestSceneItem {
   scene: number; label: string; startSec: number; endSec: number; durationSec: number; }
@@ -11,9 +12,9 @@ let cachedManifestLessons: ManifestLessonItem[] | null = null; function scrubLeg
 export function loadKntt130ManifestLessons(): ManifestLessonItem[] { if (cachedManifestLessons) return cachedManifestLessons; const candidates = [
     resolve(import.meta.dir, "../../data/kntt_130_lesson_study_manifest.json"), resolve(process.cwd(), "data/kntt_130_lesson_study_manifest.json"),
     "/srv/hoc-toan/data/kntt_130_lesson_study_manifest.json", "/app/data/kntt_130_lesson_study_manifest.json",]; for (const p of candidates) { try {
-      if (existsSync(p)) { const parsed = JSON.parse(readFileSync(p, "utf-8"));
+      if (existsSync(p)) { const parsed = safeParseJsonV605(readFileSync(p, "utf-8"));
         const list = Array.isArray(parsed?.lessons) ? parsed.lessons : Array.isArray(parsed) ? parsed : []; if (list.length > 0) {
-          cachedManifestLessons = list as ManifestLessonItem[]; return cachedManifestLessons; } } } catch { } }
+          cachedManifestLessons = list as ManifestLessonItem[]; return cachedManifestLessons; } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   cachedManifestLessons = []; return cachedManifestLessons; }
 function inferFormulaAndTemplateForLesson(item: ManifestLessonItem): { formulaCodes: string[]; template: DynamicEssayTemplateSeedV4; } {
   const t = `${item.chapterTitle} ${item.bankLessonTitle}`.toLowerCase(); if (/thống kê|mẫu số liệu|phương sai|tứ phân vị|trung vị|phân tán/.test(t)) { return {
@@ -250,7 +251,7 @@ export function enrichMandatoryPackFromVerifiedBank(db: SqliteDbLike, opts: { gr
     : { multiple_choice: 5, true_false: 2, short_answer: 3, }; for (const r of rows) {
     const qt = String(r.question_type ?? "multiple_choice") as MandatoryQuestionSeedV4["questionType"]; if (!allowEssay && qt === "essay") continue;
     if (!quotas[qt]) continue; const bucket = pickedByType.get(qt) ?? []; if (bucket.length >= quotas[qt]) continue; let parsedOpts: string[] = []; try {
-      const raw = JSON.parse(String(r.options_json || "[]")); if (Array.isArray(raw)) parsedOpts = raw.map((x) => String(x ?? "")); } catch { parsedOpts = []; }
+      const raw = safeParseJsonV605(String(r.options_json || "[]")); if (Array.isArray(raw)) parsedOpts = raw.map((x) => String(x ?? "")); } catch { parsedOpts = []; }
     let rawAns = String(r.answer_tex ?? "").trim(); if (qt === "true_false" && /^[ĐS]{4}$/i.test(rawAns)) { rawAns = rawAns.toUpperCase().split("").join(","); }
     const candidate: MandatoryQuestionSeedV4 = { code: `${opts.lessonCode}_BQ_${r.id}`, bankQuestionId: Number(r.id), questionType: qt,
       level: (Math.min(4, Math.max(1, Number(r.level) || 2)) as 1 | 2 | 3 | 4), dangLabel: Number(r.level) >= 3 ? "Dạng 3: Vận dụng thực chiến"
@@ -262,7 +263,7 @@ export function enrichMandatoryPackFromVerifiedBank(db: SqliteDbLike, opts: { gr
       essayTemplateCode: allowEssay && qt === "essay" ? opts.essayTemplateCode : undefined, }; if (r.sv_video_url) {
       candidate.videoUrl = String(r.sv_video_url); } else if (hasVideos) { try { const vRow: any = db
           .prepare("SELECT video_url FROM solution_videos WHERE bank_question_id = ? LIMIT 1") .get(Number(r.id));
-        if (vRow?.video_url) candidate.videoUrl = String(vRow.video_url); } catch { } }
+        if (vRow?.video_url) candidate.videoUrl = String(vRow.video_url); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     const check = opts.validateFn({ questionType: candidate.questionType, promptTex: candidate.promptTex, options: candidate.options,
       answerTex: candidate.answerTex, explanationTex: candidate.explanationTex, hasEssayScaffold: Boolean(candidate.essayTemplateCode), });
     if (!check.ok) continue; bucket.push(candidate); pickedByType.set(qt, bucket); }
@@ -279,7 +280,7 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void { const has
         const isHscaTitle = /\bh[\s\-_]*sca\b|đhsp|dhsp|chuyên\s*biệt\s*đhsp|dgnl\s*chuyen\s*biet/i.test(title);
         if (isHscaTitle && (!et || /tốt\s*nghiệp|thpt/i.test(et)) && !/h[\s\-_]*sca|chuyên\s*biệt/i.test(et)) { if (cols.has("inferred_term")) { db.prepare(
               "UPDATE library_exams SET exam_type = 'ĐGNL chuyên biệt (H-SCA)', inferred_term = 'HSCA' WHERE id = ?",).run(Number(r.id)); } else {
-            db.prepare("UPDATE library_exams SET exam_type = 'ĐGNL chuyên biệt (H-SCA)' WHERE id = ?").run(Number(r.id),); } } } } catch { } }
+            db.prepare("UPDATE library_exams SET exam_type = 'ĐGNL chuyên biệt (H-SCA)' WHERE id = ?").run(Number(r.id),); } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   for (const slotTbl of ["course_exam_pack_slots", "course_exam_items"]) { if (hasTable(slotTbl) && hasTable("courses")) { try { const slotCols = new Set(
           (db.prepare(`PRAGMA table_info("${slotTbl}")`).all() as Array<{ name: string }>).map((c) => c.name),); if (slotCols.has("exam_flavor")) { db.prepare(`
             UPDATE ${slotTbl}
@@ -299,7 +300,7 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void { const has
                 WHERE COALESCE(target_segment, '') IN ('sat_math')
                    OR title LIKE '%Digital SAT%'
               )
-          `).run(); } } catch { } } }
+          `).run(); } } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
   if (hasTable("solution_videos")) { try { const vCols = new Set(
         (db.prepare('PRAGMA table_info("solution_videos")').all() as Array<{ name: string }>).map((c) => c.name),); if (vCols.has("kind")) {
         const trackExpr = vCols.has("track") ? "LOWER(COALESCE(track, ''))" : "''"; const topicExpr = vCols.has("topic") ? "LOWER(COALESCE(topic, ''))" : "''";
@@ -313,7 +314,7 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void { const has
           SET kind = 'sat'
           WHERE (${trackExpr} LIKE 'sat%' OR ${trackExpr} LIKE '%digital sat%' OR ${topicExpr} LIKE '%digital sat%' OR title LIKE '%Digital SAT%' OR title LIKE '%SAT Math%' OR title LIKE '%[SAT%')
             AND COALESCE(kind, '') IN ('solution', 'exam_prep', 'luyen_de', 'thpt', '')
-        `).run(); } } catch { } }
+        `).run(); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (hasTable("courses") && hasTable("course_exam_items") && hasTable("library_exams")) { try { const itemCols = new Set(
         (db.prepare('PRAGMA table_info("course_exam_items")').all() as Array<{ name: string }>).map((c) => c.name),); const libCols = new Set(
         (db.prepare('PRAGMA table_info("library_exams")').all() as Array<{ name: string }>).map((c) => c.name),);
@@ -366,4 +367,4 @@ export function remediateHscaExamTaxonomyV41(db: SqliteDbLike): void { const has
                   const targetSlot = 11 + idx; if (!usedSlots.has(targetSlot)) { const cleanTwinTitle = String(tw.title_override || "").trim() ||
                       `Đề Thực Chiến Đổi Số #${String(targetSlot).padStart(2, "0")}`; db.prepare(
                       "UPDATE course_exam_items SET slot_number = ?, variant_role = 'original', title_override = ? WHERE id = ?",
-                    ).run(targetSlot, cleanTwinTitle, Number(tw.id)); usedSlots.add(targetSlot); } }); } } } } } } catch { } } }
+                    ).run(targetSlot, cleanTwinTitle, Number(tw.id)); usedSlots.add(targetSlot); } }); } } } } } } catch (_errV605) { recordHandledCatchV605(_errV605); } } }

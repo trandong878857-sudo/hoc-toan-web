@@ -1,6 +1,7 @@
+import { safeParseJsonV605 } from "../runtimeSafetyV605";
 export interface DistractorReason { option: string; reason: string; misconception?: string; }
 export function parseDistractorReasons(json: string | null | undefined): DistractorReason[] { if (!json) return []; try {
-    const parsed: unknown = JSON.parse(json); if (!Array.isArray(parsed)) return []; const out: DistractorReason[] = []; for (const item of parsed) {
+    const parsed: unknown = safeParseJsonV605(json); if (!Array.isArray(parsed)) return []; const out: DistractorReason[] = []; for (const item of parsed) {
       if (!item || typeof item !== "object") continue; const record = item as Record<string, unknown>;
       const option = typeof record.option === "string" ? record.option.trim() : "";
       const reason = typeof record.reason === "string" ? record.reason.trim() : ""; if (!option || !reason) continue;

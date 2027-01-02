@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { readFileSync } from "node:fs"; export type FcmServiceAccount = { type: string; project_id: string; private_key_id: string; private_key: string;
   client_email: string; }; export type FcmTestOverride = { loadFcmServiceAccount?: () => FcmServiceAccount | null; sendFcmMessage?: (sa: FcmServiceAccount,
     msg: FcmMessage, fetchImpl?: typeof fetch, nowMs?: number,) => Promise<FcmSendResult>; }; let fcmTestOverride: FcmTestOverride | null = null;
@@ -15,8 +16,8 @@ export function parseFcmServiceAccount(value: unknown): FcmServiceAccount | null
 export function loadFcmServiceAccount(paths?: string[]): FcmServiceAccount | null { if (fcmTestOverride?.loadFcmServiceAccount) {
     return fcmTestOverride.loadFcmServiceAccount(); }
   for (const path of paths ?? fcmServiceAccountPaths()) { try { const text = readFileSync(path, "utf8");
-      const parsed = parseFcmServiceAccount(JSON.parse(text)); if (parsed) return parsed; console.warn(`[fcm] File key service account sai định dạng: ${path}`);
-      return null; } catch { } }
+      const parsed = parseFcmServiceAccount(safeParseJsonV605(text)); if (parsed) return parsed; console.warn(`[fcm] File key service account sai định dạng: ${path}`);
+      return null; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   console.warn("[fcm] Chưa có file key service account (server/config/fcm-service-account.json) — thông báo đẩy đang TẮT, các lệnh gửi sẽ bỏ qua.");
   return null; }
 function base64url(input: Uint8Array | string): string { const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input; let binary = "";

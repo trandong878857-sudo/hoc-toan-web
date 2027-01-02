@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { deflateRawSync, inflateRawSync } from "node:zlib"; import { buildMathtypeObjectRunXml, CONTENT_TYPES_XML, ExamWordBuilder, MATHTYPE_SHAPETYPE_75,
   ROOT_RELS_XML, STYLES_XML, texFormulaToMathtypeParts, type MathtypeFormulaBundle, type WordSection, } from "./docx";
 import { decodeEntities } from "./mathml"; import { extractMtefFromOle, makeOle, mtefV3ToTex, validateMtefV5, wrapMtefAsEquationNative, } from "./mtef";
@@ -280,7 +281,7 @@ export function inspectDocxFormulas(docxBytes: Uint8Array): DocxMathtypeInspecti
   let validExistingMtefCount = 0; let ommlCount = 0; let inlineTexCount = 0; let legacyXmlCount = 0; let legacyBinaryOleCount = 0;
   for (const [name, data] of files) { if (name.startsWith("word/embeddings/") && name.endsWith(".bin")) { try { const info = extractMtefFromOle(data);
         if (info.mtef[0] === 3) { legacyBinaryOleCount += 1; } else { validateMtefV5(info.mtef); validExistingMtefCount += 1;
-          if (info.clsidHex === "02ce020000000000c000000000000046" || info.progId !== "Equation.DSMT4") { legacyBinaryOleCount += 1; } } } catch { } }
+          if (info.clsidHex === "02ce020000000000c000000000000046" || info.progId !== "Equation.DSMT4") { legacyBinaryOleCount += 1; } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     if (/^word\/(?:document|header\d*|footer\d*)\.xml$/.test(name)) { const xml = new TextDecoder("utf-8").decode(data);
       const dsmt4Matches = xml.match(/ProgID="Equation\.DSMT4"/g); const dsmt6Matches = xml.match(/ProgID="Equation\.DSMT6"/g);
       const eq3Matches = xml.match(/ProgID="Equation\.3"/g); existingMathtypeCount += (dsmt4Matches?.length ?? 0) + (dsmt6Matches?.length ?? 0);
@@ -299,7 +300,7 @@ export function convertDocxToMathtype(docxBytes: Uint8Array, opts: ConvertDocxOp
   let existingMathtypeCount = 0; let upgradedLegacyOleCount = 0; let convertedOmmlCount = 0; let convertedTexCount = 0; let failedCount = 0;
   if (upgradeLegacyDsmt6) { for (const [name, data] of files) { if (!name.startsWith("word/embeddings/") || !name.endsWith(".bin")) continue; try {
         const info = extractMtefFromOle(data); if (info.clsidHex === "02ce020000000000c000000000000046" || info.progId !== "Equation.DSMT4") {
-          validateMtefV5(info.mtef); files.set(name, makeOle(wrapMtefAsEquationNative(info.mtef))); upgradedLegacyOleCount += 1; } } catch { } } }
+          validateMtefV5(info.mtef); files.set(name, makeOle(wrapMtefAsEquationNative(info.mtef))); upgradedLegacyOleCount += 1; } } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
   const bundleCache = new Map<string, MathtypeFormulaBundle | null>(); const getBundle = (tex: string, display: boolean): MathtypeFormulaBundle | null => {
     const key = `${display ? "D" : "I"}:${tex}`; if (bundleCache.has(key)) return bundleCache.get(key)!; const b = texFormulaToMathtypeParts(tex, display);
     bundleCache.set(key, b); return b; }; const xmlPartNames = [...files.keys()].filter((n) => /^word\/(?:document|header\d*|footer\d*)\.xml$/.test(n));
@@ -350,7 +351,7 @@ export function convertDocxToMathtype(docxBytes: Uint8Array, opts: ConvertDocxOp
                 const includeShapetype = !shapetypePresent; shapetypePresent = true; partChanged = true; if (!validAppsMfccWmf) upgradedLegacyOleCount += 1;
                 return buildMathtypeObjectRunXml({ shapeId: `_x0000_i${maxShapeIdx}`, objectId: `_${objectIdCounter}`, imageRelId: newImgRelId,
                   oleRelId: oleRid!, widthPt: nativeWmf.widthPt, heightPt: nativeWmf.heightPt, depthPt: nativeWmf.depthPt, display: false, includeShapetype, });
-              } } } } catch { }
+              } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
         return runXml; }); if (candidateObsoleteRids.size > 0) { for (const [oldRid, oldPartPath] of candidateObsoleteRids) {
           if (!xml.includes(`"${oldRid}"`)) { const escRid = oldRid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             relsXml = relsXml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${escRid}"[^>]*/>`, "g"), "");

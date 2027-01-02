@@ -1,10 +1,11 @@
+import { selectColsV605, safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto";
 import { ensureClassroomV4SchemaAndSeed } from "./classroomV4Service"; import { isShortAnswerMatch, parseMultipleChoiceIndex, parseTrueFalseKey,
   scrubBannedMathTokens, } from "./lessonStudyPlayerService"; type RawSqliteDb = any; function tableExists(db: RawSqliteDb, name: string): boolean {
   const row = db .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1") .get(name); return Boolean(row); }
 function getCols(db: RawSqliteDb, tableName: string): Set<string> { if (!tableExists(db, tableName)) return new Set();
   const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>; return new Set(rows.map((r) => String(r.name))); }
-function safeJson<T>(raw: unknown, fallback: T): T { if (typeof raw !== "string" || !raw.trim()) return fallback; try { return JSON.parse(raw) as T; } catch {
+function safeJson<T>(raw: unknown, fallback: T): T { if (typeof raw !== "string" || !raw.trim()) return fallback; try { return safeParseJsonV605(raw) as T; } catch {
     return fallback; } }
 export function normalizePlayableMediaUrlV5(rawUrl: unknown): string { const s = String(rawUrl ?? "").trim(); if (!s) return "";
   const dm = /drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,})/i.exec(s); if (dm?.[1]) return `/api/media/drive-mp4/${dm[1]}`;
@@ -201,7 +202,7 @@ export function reconcileEmailDiagnosticToStudentV5(db: RawSqliteDb, opts: { stu
   const emailKey = `email:${em}`; db.prepare(`UPDATE classroom_v5_diagnostic_attempts
      SET student_key = ?, student_id = ?
      WHERE (student_key = ? OR lower(learner_email) = ?) AND student_id = 0`,).run(sidKey, sid, emailKey, em); const orphanMastery = db .prepare(
-      `SELECT * FROM classroom_v5_topic_mastery WHERE student_key = ? OR (student_id = 0 AND lower(learner_email) = ?)`,) .all(emailKey, em) as Array<any>;
+      `SELECT ${selectColsV605(db, "classroom_v5_topic_mastery")} FROM classroom_v5_topic_mastery WHERE student_key = ? OR (student_id = 0 AND lower(learner_email) = ?)`,) .all(emailKey, em) as Array<any>;
   for (const m of orphanMastery) { const exists = db .prepare(
         `SELECT id FROM classroom_v5_topic_mastery WHERE student_key = ? AND course_id = ? AND lesson_code = ? LIMIT 1`,)
       .get(sidKey, m.course_id, m.lesson_code); if (!exists) { db.prepare(`UPDATE classroom_v5_topic_mastery SET student_key = ?, student_id = ? WHERE id = ?`,
@@ -210,7 +211,7 @@ export function getOrStartCourseDiagnosticV5(db: RawSqliteDb, opts: { courseId: 
     guestKey?: string | null; mode?: "mini6" | "full"; forceNew?: boolean; },) { ensureClassroomV5Schema(db); const courseId = Number(opts.courseId);
   const mode: "mini6" | "full" = opts.mode === "mini6" ? "mini6" : "full"; reconcileEmailDiagnosticToStudentV5(db, opts);
   const studentKey = buildStudentIdentityKeyV5(opts); const cleanEmail = String(opts.email ?? "").trim().toLowerCase(); const sid = Number(opts.studentId ?? 0);
-  const now = Date.now(); if (!opts.forceNew) { const existingDraft = db .prepare(`SELECT * FROM classroom_v5_diagnostic_attempts
+  const now = Date.now(); if (!opts.forceNew) { const existingDraft = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_diagnostic_attempts")} FROM classroom_v5_diagnostic_attempts
          WHERE student_key = ? AND course_id = ? AND mode = ? AND status = 'draft'
          ORDER BY id DESC LIMIT 1`,) .get(studentKey, courseId, mode) as any; if (existingDraft) {
       const qs = safeJson<DiagnosticQuestionItemV5[]>(existingDraft.questions_json, []); return { attemptId: Number(existingDraft.id), courseId, mode,
@@ -262,7 +263,7 @@ function scoreSingleDiagnosticQuestionV5(q: DiagnosticQuestionItemV5, rawAns: un
   const ok = isShortAnswerMatch(String(rawAns), String(q._answerTex ?? "")); return { ratio: ok ? 1 : 0, isFullCorrect: ok,
     formattedStudentAns: String(rawAns).trim(), errorTag: ok ? "" : "Sai bước mô hình hóa thực tế / làm tròn", }; }
 export function submitCourseDiagnosticV5(db: RawSqliteDb, opts: { attemptId: number; answers: Record<string, any>; studentId?: number | null;
-    email?: string | null; },) { ensureClassroomV5Schema(db); const row = db .prepare(`SELECT * FROM classroom_v5_diagnostic_attempts WHERE id = ? LIMIT 1`)
+    email?: string | null; },) { ensureClassroomV5Schema(db); const row = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_diagnostic_attempts")} FROM classroom_v5_diagnostic_attempts WHERE id = ? LIMIT 1`)
     .get(Number(opts.attemptId)) as any; if (!row) throw new Error("Không tìm thấy phiên làm bài Test Chẩn Đoán."); const courseId = Number(row.course_id);
   const cRow = tableExists(db, "courses") ? db.prepare("SELECT title FROM courses WHERE id = ? LIMIT 1").get(courseId)
     : null; const courseTitle = String(cRow?.title ?? `Khóa học #${courseId}`); const sid = Number(opts.studentId || row.student_id || 0);
@@ -350,7 +351,7 @@ export function getCourseAdaptiveDashboardV5(db: RawSqliteDb, opts: { courseId: 
        ORDER BY CASE WHEN mode = 'full' THEN 0 ELSE 1 END, submitted_at DESC
        LIMIT 1`,) .get(studentKey, courseId) as any; const hasDraft = db .prepare(`SELECT id, mode, updated_at FROM classroom_v5_diagnostic_attempts
        WHERE student_key = ? AND course_id = ? AND status = 'draft'
-       ORDER BY id DESC LIMIT 1`,) .get(studentKey, courseId) as any; const rows = db .prepare(`SELECT * FROM classroom_v5_topic_mastery
+       ORDER BY id DESC LIMIT 1`,) .get(studentKey, courseId) as any; const rows = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_topic_mastery")} FROM classroom_v5_topic_mastery
        WHERE student_key = ? AND course_id = ?
        ORDER BY position ASC, id ASC`,) .all(studentKey, courseId) as Array<any>; const topics: AdaptiveTopicStateV5[] = rows.map((r) => {
     const cls = classifyBandV5(Number(r.current_pct ?? 0)); return { lessonId: Number(r.lesson_id || 0), lessonCode: String(r.lesson_code),
@@ -387,12 +388,12 @@ export function recordTopicLearningEscalationV5(db: RawSqliteDb, opts: { courseI
       explanationTex?: string; videoUrl?: string; }; },) { ensureClassroomV5Schema(db); const courseId = Number(opts.courseId);
   const studentKey = buildStudentIdentityKeyV5(opts); const sid = Number(opts.studentId ?? 0); const cleanEmail = String(opts.email ?? "").trim().toLowerCase();
   const now = Date.now(); let bp: any = null; if (opts.lessonCode) { bp = db
-      .prepare("SELECT * FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_code = ? LIMIT 1") .get(courseId, String(opts.lessonCode)); }
-  if (!bp && opts.lessonId) { bp = db .prepare("SELECT * FROM lesson_v4_blueprints WHERE course_id = ? AND (lesson_id = ? OR id = ?) LIMIT 1")
+      .prepare(`SELECT ${selectColsV605(db, "lesson_v4_blueprints")} FROM lesson_v4_blueprints WHERE course_id = ? AND lesson_code = ? LIMIT 1`) .get(courseId, String(opts.lessonCode)); }
+  if (!bp && opts.lessonId) { bp = db .prepare(`SELECT ${selectColsV605(db, "lesson_v4_blueprints")} FROM lesson_v4_blueprints WHERE course_id = ? AND (lesson_id = ? OR id = ?) LIMIT 1`)
       .get(courseId, Number(opts.lessonId), Number(opts.lessonId)); }
   const lessonCode = String(bp?.lesson_code || opts.lessonCode || `LESSON_${opts.lessonId || 1}`);
   const topicTitle = scrubBannedMathTokens(String(bp?.title || lessonCode)); const existing = db .prepare(
-      `SELECT * FROM classroom_v5_topic_mastery WHERE student_key = ? AND course_id = ? AND lesson_code = ? LIMIT 1`,)
+      `SELECT ${selectColsV605(db, "classroom_v5_topic_mastery")} FROM classroom_v5_topic_mastery WHERE student_key = ? AND course_id = ? AND lesson_code = ? LIMIT 1`,)
     .get(studentKey, courseId, lessonCode) as any; const prevPct = existing ? Number(existing.current_pct ?? 50) : 50;
   const prevBase = existing ? Number(existing.baseline_pct ?? prevPct) : prevPct; const prevStreak = existing ? Number(existing.exam_wrong_streak ?? 0) : 0;
   let nextPct = prevPct; let nextStreak = prevStreak; let revenge = existing ? Number(existing.revenge_needed ?? 0) : 0; if (opts.isCorrect) {
@@ -467,7 +468,7 @@ export function getTop3AdaptiveTodayTasksV5(db: RawSqliteDb, opts: { studentId?:
       .get(studentKey)?.cnt ?? 0,); return { tasks: tasks.slice(0, 3), unresolvedMistakeCount: unresolvedMistakes, }; }
 export function getUnifiedMistakeNotebookV5(db: RawSqliteDb, opts: { studentId?: number | null; email?: string | null; includeResolved?: boolean; },) {
   ensureClassroomV5Schema(db); reconcileEmailDiagnosticToStudentV5(db, opts); const studentKey = buildStudentIdentityKeyV5(opts);
-  const cond = opts.includeResolved ? "" : "AND resolved = 0"; const rows = db .prepare(`SELECT * FROM classroom_v5_mistake_notebook
+  const cond = opts.includeResolved ? "" : "AND resolved = 0"; const rows = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_mistake_notebook")} FROM classroom_v5_mistake_notebook
        WHERE student_key = ? ${cond}
        ORDER BY resolved ASC, last_wrong_at DESC
        LIMIT 60`,) .all(studentKey) as Array<any>; const mappedItems = rows.map((r) => ({ id: Number(r.id), courseId: Number(r.course_id),
@@ -479,7 +480,7 @@ export function getUnifiedMistakeNotebookV5(db: RawSqliteDb, opts: { studentId?:
     mistakes: mappedItems, }; }
 export function getCourseLeaveStatusV5(db: RawSqliteDb, opts: { courseId: number; studentId?: number | null; email?: string | null },) {
   ensureClassroomV5Schema(db); const sid = Number(opts.studentId ?? 0); const em = String(opts.email ?? "").trim().toLowerCase();
-  const cid = Number(opts.courseId); const now = Date.now(); const rows = db .prepare(`SELECT * FROM classroom_v5_entitlement_leaves
+  const cid = Number(opts.courseId); const now = Date.now(); const rows = db .prepare(`SELECT ${selectColsV605(db, "classroom_v5_entitlement_leaves")} FROM classroom_v5_entitlement_leaves
        WHERE course_id = ? AND ((? > 0 AND student_id = ?) OR (? != '' AND lower(learner_email) = ?))
        ORDER BY id DESC`,) .all(cid, sid, sid, em, em) as Array<any>; const activePause = rows.find((r) => r.status === "paused");
   if (activePause && Number(activePause.auto_resume_at) > 0 && now >= Number(activePause.auto_resume_at)) {
@@ -509,7 +510,7 @@ export function pauseCourseEntitlementV5(db: RawSqliteDb, opts: { courseId: numb
 export function resumeCourseEntitlementV5(db: RawSqliteDb, opts: { courseId: number; studentId?: number | null; email?: string | null; },) {
   ensureClassroomV5Schema(db); const cid = Number(opts.courseId); const sid = Number(opts.studentId ?? 0);
   const em = String(opts.email ?? "").trim().toLowerCase(); const now = Date.now(); const activePause = db .prepare(
-      `SELECT * FROM classroom_v5_entitlement_leaves
+      `SELECT ${selectColsV605(db, "classroom_v5_entitlement_leaves")} FROM classroom_v5_entitlement_leaves
        WHERE course_id = ? AND status = 'paused'
          AND ((? > 0 AND student_id = ?) OR (? != '' AND lower(learner_email) = ?))
        ORDER BY id DESC LIMIT 1`,) .get(cid, sid, sid, em, em) as any; if (!activePause) throw new Error("Khóa học hiện không ở trạng thái bảo lưu.");
@@ -522,7 +523,7 @@ export function resumeCourseEntitlementV5(db: RawSqliteDb, opts: { courseId: num
       } else if (entCols.has("scope_id")) {
         db.prepare("UPDATE student_entitlements SET expires_at_ms = CASE WHEN expires_at_ms > 0 THEN expires_at_ms + ? ELSE expires_at_ms END WHERE student_id = ? AND (scope_id = ? OR scope_id = ?)").run(extMs, sid, String(cid), `course:${cid}`);
       }
-    } } catch {}
+    } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return getCourseLeaveStatusV5(db, { courseId: cid, studentId: sid, email: em }); }
 export function adminSearchVideoCatalogV5(db: RawSqliteDb, opts: { query?: string; grade?: string; limit?: number },) { ensureClassroomV5Schema(db);
   const q = String(opts.query ?? "").trim().toLowerCase(); const g = String(opts.grade ?? "").trim().replace(/[^0-9]/g, "");
@@ -564,7 +565,7 @@ export function adminSearchVideoCatalogV5(db: RawSqliteDb, opts: { query?: strin
   return { videos: items.slice(0, limit) }; }
 export function recordAdminBlueprintUndoSnapshotV5(db: RawSqliteDb, opts: { courseId: number; actionKind: string; summaryLabel: string; targetCode?: string },
 ): number { ensureClassroomV5Schema(db); const cid = Number(opts.courseId); const rows = db
-    .prepare(`SELECT * FROM lesson_v4_blueprints WHERE course_id = ? ORDER BY position ASC, id ASC`) .all(cid); const ins = db .prepare(
+    .prepare(`SELECT ${selectColsV605(db, "lesson_v4_blueprints")} FROM lesson_v4_blueprints WHERE course_id = ? ORDER BY position ASC, id ASC`) .all(cid); const ins = db .prepare(
       `INSERT INTO classroom_v5_admin_audit_snapshots (
         course_id, action_kind, summary_label, target_code, before_json, restored, created_at
       ) VALUES (?, ?, ?, ?, ?, 0, ?)`,) .run(cid, opts.actionKind, opts.summaryLabel, String(opts.targetCode ?? ""), JSON.stringify(rows), Date.now(),);
@@ -596,7 +597,7 @@ export function adminListUndoSnapshotsV5(db: RawSqliteDb, courseId: number) { en
       courseId: Number(r.course_id), actionKind: String(r.action_kind), summaryLabel: String(r.summary_label), targetCode: String(r.target_code),
       restored: Number(r.restored) === 1, createdAt: Number(r.created_at), })), }; }
 export function adminRestoreUndoSnapshotV5(db: RawSqliteDb, snapshotId: number) { ensureClassroomV5Schema(db); const snap = db
-    .prepare(`SELECT * FROM classroom_v5_admin_audit_snapshots WHERE id = ? LIMIT 1`) .get(Number(snapshotId)) as any;
+    .prepare(`SELECT ${selectColsV605(db, "classroom_v5_admin_audit_snapshots")} FROM classroom_v5_admin_audit_snapshots WHERE id = ? LIMIT 1`) .get(Number(snapshotId)) as any;
   if (!snap) throw new Error("Không tìm thấy bản ghi hoàn tác."); const rows = safeJson<any[]>(snap.before_json, []);
   const hasPartCol = getCols(db, "lesson_v4_blueprints").has("part_videos_json"); for (const r of rows) { if (hasPartCol) { db.prepare(
         `UPDATE lesson_v4_blueprints

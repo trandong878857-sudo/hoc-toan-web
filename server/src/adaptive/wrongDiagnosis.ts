@@ -1,10 +1,11 @@
+import { safeParseJsonV605 } from "../runtimeSafetyV605";
 export type DiagnosisQuestionType = "multiple_choice" | "true_false" | "short_answer" | "essay"; export interface WrongDiagnosisEntry { option: string;
   reason: string; misconception?: string; questionType?: DiagnosisQuestionType; errorCode?: string; hint?: string; statementIndex?: number;
   commonWrongAnswer?: string; }
 export interface WrongDiagnosis { questionType: DiagnosisQuestionType; title: string; reason: string; misconception: string; hint: string; errorCode: string;
   wrongStatements: Array<{ index: number; letter: string; submitted: string; expected: string; reason: string }>; }
 const clean=(v:unknown)=>typeof v==="string"?v.trim():""; export function parseWrongDiagnoses(json:string|null|undefined):WrongDiagnosisEntry[]{
-  if(!json)return[]; try{ const parsed:unknown=JSON.parse(json); if(!Array.isArray(parsed))return[]; const out:WrongDiagnosisEntry[]=[];
+  if(!json)return[]; try{ const parsed:unknown=safeParseJsonV605(json); if(!Array.isArray(parsed))return[]; const out:WrongDiagnosisEntry[]=[];
     for(const item of parsed){ if(!item||typeof item!=="object")continue; const r=item as Record<string,unknown>;
       const option=clean(r.option), reason=clean(r.reason); if(!option||!reason)continue; const entry:WrongDiagnosisEntry={option,reason};
       if(clean(r.misconception))entry.misconception=clean(r.misconception);

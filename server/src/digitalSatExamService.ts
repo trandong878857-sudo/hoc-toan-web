@@ -1,3 +1,4 @@
+import { selectColsV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 export type SatModuleRoute = 'HARD' | 'EASY'; export type SatMathDomain = | 'Algebra' | 'Advanced Math' | 'Problem-Solving and Data Analysis'
   | 'Geometry and Trigonometry'; export interface DesmosExpressionSeed { id: string; latex: string; color?: string; hidden?: boolean; sliderBounds?: {
     min: string; max: string; step?: string; }; }
@@ -98,8 +99,8 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
     m2EasySection: string; m2HardSection: string; extrasMap: Record<
       string, { satDomain?: SatMathDomain; sprAcceptedForms?: string[]; desmosExpressions?: DesmosExpressionSeed[]; desmosTipVi?: string; trapNotes?: string;
         formulaSummaryTex?: string; }
-    >; } { const cfg = this.db .prepare(`SELECT * FROM digital_sat_exam_configs WHERE exam_id = ? AND is_active = 1`) .get(examId);
-    let extrasMap: Record<string, any> = {}; if (cfg?.question_extras_json) { try { extrasMap = JSON.parse(cfg.question_extras_json); } catch { extrasMap = {};
+    >; } { const cfg = this.db .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_exam_configs")} FROM digital_sat_exam_configs WHERE exam_id = ? AND is_active = 1`) .get(examId);
+    let extrasMap: Record<string, any> = {}; if (cfg?.question_extras_json) { try { extrasMap = safeParseJsonV605(cfg.question_extras_json); } catch { extrasMap = {};
       } }
     return { examId, examCode: cfg?.exam_code ?? `DSAT-${examId}`, routingThreshold: cfg?.routing_threshold ?? 14,
       moduleDurationSec: cfg?.module_duration_sec ?? SAT_MODULE_DURATION_SEC, m1Section: cfg?.m1_section_label ?? 'I',
@@ -141,7 +142,7 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
            AND UPPER(TRIM(COALESCE(${secCol}, 'I'))) IN (UPPER(?), UPPER(?), UPPER(?))
          ORDER BY ${posCol} ASC, leq.id ASC`) .all(examId, normalizedTargets[0], normalizedTargets[1], normalizedTargets[2]); }
   private toClientQuestions(rows: RawLibQuestionRow[], moduleIndex: 1 | 2, extrasMap: Record<string, any>): SatQuestionClientView[] {
-    return rows.map((row, idx) => { let options: string[] = []; try { const parsed = JSON.parse(row.options_json || '[]');
+    return rows.map((row, idx) => { let options: string[] = []; try { const parsed = safeParseJsonV605(row.options_json || '[]');
         if (Array.isArray(parsed)) options = parsed.map(String); } catch { options = []; }
       const key = `${row.section.replace(/^PHẦN\s+/i, '').trim()}:${idx + 1}`; const extra = extrasMap[key] || extrasMap[String(row.id)] || {}; const qType =
         row.question_type === 'short_answer' ? 'short_answer' : 'multiple_choice'; return { libQuestionId: row.id, bankQuestionId: row.bank_question_id ?? null,
@@ -164,7 +165,7 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
       const rows = this.db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: string }>; return new Set(rows.map((r) => String(r.name ?? "")));
     } catch { return new Set(); } }
   private assertSatExamAccess(userId: number, examId: number, isOwner = false): void { const examRow = this.db
-      .prepare(`SELECT * FROM library_exams WHERE id = ? LIMIT 1`) .get(examId); if (!examRow) { throw new Error('Không tìm thấy đề Digital SAT.'); }
+      .prepare(`SELECT ${selectColsV605(this.db, "library_exams")} FROM library_exams WHERE id = ? LIMIT 1`) .get(examId); if (!examRow) { throw new Error('Không tìm thấy đề Digital SAT.'); }
     if (isOwner) return; const exCols = this.tableColumns('library_exams'); if (exCols.has('status') && String(examRow.status ?? 'published') !== 'published') {
       throw new Error('Đề thi Digital SAT này chưa được xuất bản.'); }
     let linkedCourses: Array<{ course_id: number; price_vnd: number; is_free_preview: number }> = [];
@@ -192,15 +193,15 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
         throw new Error('Đề thi Digital SAT này chưa được duyệt công khai.'); } } }
   public startOrResumeSatAttempt(userId: number, examId: number, opts?: { isOwner?: boolean }): any {
     this.assertSatExamAccess(userId, examId, opts?.isOwner === true); const cfg = this.getExamConfig(examId); const nowSec = Math.floor(Date.now() / 1000);
-    const active = this.db .prepare(`SELECT * FROM digital_sat_attempts
+    const active = this.db .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_attempts")} FROM digital_sat_attempts
          WHERE user_id = ? AND exam_id = ? AND status IN ('IN_MODULE_1', 'IN_MODULE_2')
          ORDER BY id DESC LIMIT 1`) .get(userId, examId); if (active) { if (active.status === 'IN_MODULE_1') {
         const m1Rows = this.loadSectionQuestions(examId, cfg.m1Section); return { attemptId: active.id, status: 'IN_MODULE_1', moduleIndex: 1,
           remainingSec: Math.max(0, active.module1_deadline_at - nowSec), deadlineAtSec: active.module1_deadline_at,
-          draft: JSON.parse(active.module1_draft_json || '{}'), questions: this.toClientQuestions(m1Rows, 1, cfg.extrasMap), }; }
+          draft: safeParseJsonV605(active.module1_draft_json || '{}'), questions: this.toClientQuestions(m1Rows, 1, cfg.extrasMap), }; }
       const targetSec = active.routed_module2 === 'HARD' ? cfg.m2HardSection : cfg.m2EasySection; const m2Rows = this.loadSectionQuestions(examId, targetSec);
       return { attemptId: active.id, status: 'IN_MODULE_2', moduleIndex: 2, remainingSec: Math.max(0, active.module2_deadline_at - nowSec),
-        deadlineAtSec: active.module2_deadline_at, draft: JSON.parse(active.module2_draft_json || '{}'),
+        deadlineAtSec: active.module2_deadline_at, draft: safeParseJsonV605(active.module2_draft_json || '{}'),
         questions: this.toClientQuestions(m2Rows, 2, cfg.extrasMap), }; }
     const deadlineSec = nowSec + cfg.moduleDurationSec; const info = this.db .prepare(`INSERT INTO digital_sat_attempts (
            user_id, exam_id, status, module1_started_at, module1_deadline_at
@@ -208,7 +209,7 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
     return { attemptId: Number(info.lastInsertRowid), status: 'IN_MODULE_1', moduleIndex: 1, remainingSec: cfg.moduleDurationSec, deadlineAtSec: deadlineSec,
       draft: {}, questions: this.toClientQuestions(m1Rows, 1, cfg.extrasMap), }; }
   public saveModuleDraft(userId: number, attemptId: number, moduleIndex: 1 | 2, draftMap: Record<string, SatDraftStateItem>): { saved: boolean } {
-    const attempt = this.db .prepare(`SELECT * FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
+    const attempt = this.db .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_attempts")} FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
     if (!attempt) throw new Error('Không tìm thấy phiên làm bài Digital SAT.'); const col = moduleIndex === 1 && attempt.status === 'IN_MODULE_1'
         ? 'module1_draft_json'
         : moduleIndex === 2 && attempt.status === 'IN_MODULE_2' ? 'module2_draft_json'
@@ -241,12 +242,12 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
           studentAns, row.answer ?? '', extra.sprAcceptedForms ?? []); }
       if (ok) { correctCount += 1; domainCounts[domain].correct += 1; } }); return { correctCount, domainCounts }; }
   public submitModule1AndRoute(userId: number, attemptId: number, finalDraftMap: Record<string, SatDraftStateItem>): any { const attempt = this.db
-      .prepare(`SELECT * FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
+      .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_attempts")} FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
     if (!attempt) throw new Error('Không tìm thấy phiên làm bài Digital SAT.'); if (attempt.status !== 'IN_MODULE_1') {
       throw new Error('Module 1 đã được khóa trước đó, không thể nộp lại.'); }
     const cfg = this.getExamConfig(attempt.exam_id); const nowSec = Math.floor(Date.now() / 1000); const effectiveDraft =
       nowSec <= attempt.module1_deadline_at + SAT_GRACE_BUFFER_SEC ? finalDraftMap
-        : JSON.parse(attempt.module1_draft_json || '{}'); const m1Rows = this.loadSectionQuestions(attempt.exam_id, cfg.m1Section);
+        : safeParseJsonV605(attempt.module1_draft_json || '{}'); const m1Rows = this.loadSectionQuestions(attempt.exam_id, cfg.m1Section);
     const { correctCount } = this.gradeRows(m1Rows, effectiveDraft, cfg.extrasMap);
     const m2HardRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2HardSection);
     const m2EasyRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2EasySection); let route: SatModuleRoute =
@@ -266,13 +267,13 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
       status: 'IN_MODULE_2', moduleIndex: 2, remainingSec: cfg.moduleDurationSec, deadlineAtSec: m2DeadlineSec, draft: {},
       questions: this.toClientQuestions(targetRows, 2, cfg.extrasMap), }; }
   public submitModule2AndFinish(userId: number, attemptId: number, finalDraftMap: Record<string, SatDraftStateItem>): any { const attempt = this.db
-      .prepare(`SELECT * FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
+      .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_attempts")} FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId);
     if (!attempt) throw new Error('Không tìm thấy phiên làm bài Digital SAT.'); if (attempt.status === 'COMPLETED') {
       return this.getAttemptReview(userId, attemptId); }
     if (attempt.status !== 'IN_MODULE_2') { throw new Error('Phiên thi chưa ở trạng thái Module 2.'); }
     const cfg = this.getExamConfig(attempt.exam_id); const nowSec = Math.floor(Date.now() / 1000); const effectiveM2Draft =
       nowSec <= attempt.module2_deadline_at + SAT_GRACE_BUFFER_SEC ? finalDraftMap
-        : JSON.parse(attempt.module2_draft_json || '{}'); const m1Draft = JSON.parse(attempt.module1_draft_json || '{}');
+        : safeParseJsonV605(attempt.module2_draft_json || '{}'); const m1Draft = safeParseJsonV605(attempt.module1_draft_json || '{}');
     const m1Rows = this.loadSectionQuestions(attempt.exam_id, cfg.m1Section); const m2HardRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2HardSection);
     const m2EasyRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2EasySection); const route: SatModuleRoute =
       attempt.routed_module2 === 'EASY' ? 'EASY' : 'HARD'; const m2Rows = route === 'HARD' && m2HardRows.length > 0 ? m2HardRows
@@ -299,10 +300,10 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
          WHERE id = ?`) .run(nowSec, JSON.stringify(effectiveM2Draft ?? {}), g1.correctCount, g2.correctCount, scaledScore, JSON.stringify(mergedDomains),
         attemptId); return this.getAttemptReview(userId, attemptId); }
   public getAttemptReview(userId: number, attemptId: number): any { const attempt = this.db
-      .prepare(`SELECT * FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId); if (!attempt || attempt.status !== 'COMPLETED') {
+      .prepare(`SELECT ${selectColsV605(this.db, "digital_sat_attempts")} FROM digital_sat_attempts WHERE id = ? AND user_id = ?`) .get(attemptId, userId); if (!attempt || attempt.status !== 'COMPLETED') {
       throw new Error('Bài thi chưa hoàn tất nên chưa mở chế độ xem đáp án.'); }
-    const cfg = this.getExamConfig(attempt.exam_id); const m1Draft = JSON.parse(attempt.module1_draft_json || '{}');
-    const m2Draft = JSON.parse(attempt.module2_draft_json || '{}'); const route: SatModuleRoute = attempt.routed_module2 === 'EASY' ? 'EASY' : 'HARD';
+    const cfg = this.getExamConfig(attempt.exam_id); const m1Draft = safeParseJsonV605(attempt.module1_draft_json || '{}');
+    const m2Draft = safeParseJsonV605(attempt.module2_draft_json || '{}'); const route: SatModuleRoute = attempt.routed_module2 === 'EASY' ? 'EASY' : 'HARD';
     const m1Rows = this.loadSectionQuestions(attempt.exam_id, cfg.m1Section); const m2HardRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2HardSection);
     const m2EasyRows = this.loadSectionQuestions(attempt.exam_id, cfg.m2EasySection); const m2Rows = route === 'HARD' && m2HardRows.length > 0 ? m2HardRows
         : m2EasyRows.length > 0 ? m2EasyRows
@@ -320,5 +321,5 @@ export class DigitalSatExamService { private db: any; constructor(db: any) { thi
             : [], desmosTipVi: extra.desmosTipVi ?? '', videoUrl: video.videoUrl, videoTitle: video.videoTitle, }; }); }; return { attemptId: attempt.id,
       examId: attempt.exam_id, examCode: cfg.examCode, status: 'COMPLETED', routedModule2: route, routingThreshold: cfg.routingThreshold,
       scaledScore: attempt.scaledScore ?? attempt.scaled_score, module1Correct: attempt.module1_correct, module1Total: m1Rows.length,
-      module2Correct: attempt.module2_correct, module2Total: m2Rows.length, domainStats: JSON.parse(attempt.domain_stats_json || '{}'),
+      module2Correct: attempt.module2_correct, module2Total: m2Rows.length, domainStats: safeParseJsonV605(attempt.domain_stats_json || '{}'),
       module1Review: buildReviewList(m1Rows, 1, m1Draft), module2Review: buildReviewList(m2Rows, 2, m2Draft), }; } }

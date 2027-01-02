@@ -177,7 +177,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
       dispatchingResize = true;
       try {
         window.dispatchEvent(new Event('resize'));
-      } catch (e) {}
+      } catch (e) { void e; }
       setTimeout(function () { dispatchingResize = false; }, 16);
     }
     return true;
@@ -205,7 +205,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
       });
       ro.observe(document.documentElement);
       if (document.body) ro.observe(document.body);
-    } catch (e) {}
+    } catch (e) { void e; }
   }
 
   window.addEventListener('message', function (ev) {
@@ -252,7 +252,7 @@ export const CASIO_IFRAME_FIT_AND_SCROLLBAR_STYLE = `<style id="${CASIO_IFRAME_F
           var label = (keyEl && (keyEl.getAttribute('data-key') || keyEl.getAttribute('data-digit') || keyEl.getAttribute('data-action') || keyEl.id || keyEl.textContent || '')).trim().slice(0, 24);
           window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CASIO_KEY', key: label }));
         }
-      } catch (err) {}
+      } catch (err) { void err; }
     }
 
     function getKeypadEl() {

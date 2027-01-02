@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { sql } from "drizzle-orm"; import { z } from "zod"; export type GradeCode = "10" | "11" | "12";
 export type PrecisionTermCode = "GK1" | "HK1" | "GK2" | "HK2" | "THPT" | "VACT" | "HSCA" | "VSAT"; export type FormulaTier = "core" | "fast_trick" | "param_m";
 export interface ChapterCatalogItem { chapterNumber: number; title: string; lessons: Array<{ n: number; code: string; title: string }>; }
@@ -75,7 +76,7 @@ export const TERM_LESSON_SCOPES: Record<GradeCode, Record<"GK1" | "HK1" | "GK2" 
     GK2: ["12.11", "12.12", "12.13", "12.14", "12.15"], HK2: ["12.11", "12.12", "12.13", "12.14", "12.15", "12.16", "12.17", "12.18", "12.19"], }, };
 type AnyDrizzleDb = { run: (query: ReturnType<typeof sql>) => unknown }; const initializedPrecisionDbs = new WeakSet<object>();
 export function ensurePrecisionSchema(db: unknown): void { if (!db || typeof db !== "object") return; if (initializedPrecisionDbs.has(db)) return;
-  const d = db as AnyDrizzleDb; const safeRun = (q: ReturnType<typeof sql>) => { try { d.run(q); } catch { } };
+  const d = db as AnyDrizzleDb; const safeRun = (q: ReturnType<typeof sql>) => { try { d.run(q); } catch (_errV605) { recordHandledCatchV605(_errV605); } };
   safeRun(sql`ALTER TABLE students ADD COLUMN commitment_completed INTEGER NOT NULL DEFAULT 0`);
   safeRun(sql`ALTER TABLE students ADD COLUMN target_math_score REAL`);
   safeRun(sql`ALTER TABLE students ADD COLUMN current_algebra_code TEXT NOT NULL DEFAULT ''`);

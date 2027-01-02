@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { desc, eq, inArray } from "drizzle-orm"; import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"; import * as schema from "./schema";
 export const RSS_SEEN_URLS_KEY = "system:rssSeenUrls"; export const MAX_PENDING_SITE_NEWS = 12; const MAX_STORED_SEEN_URLS = 1000;
 const RSS_FETCH_TIMEOUT_MS = 8000; export type ExamNewsFeed = { source: string; url: string; };
@@ -42,8 +43,8 @@ export function buildFallbackSummary(title: string, description: string): string
   if (picked.length <= 420) return picked; return `${picked.slice(0, 417).trimEnd()}…`; }
 async function readSeenUrls(db: BunSQLiteDatabase<typeof schema>): Promise<Set<string>> { const seen = new Set<string>(); try { const [row] = await db
       .select({ value: schema.siteContent.value }) .from(schema.siteContent) .where(eq(schema.siteContent.key, RSS_SEEN_URLS_KEY)) .limit(1); if (row?.value) {
-      const parsed = JSON.parse(row.value) as unknown; if (Array.isArray(parsed)) { for (const item of parsed) { if (typeof item === "string" && item.trim()) {
-            seen.add(normalizeNewsUrl(item) || item.trim()); } } } } } catch { }
+      const parsed = safeParseJsonV605(row.value) as unknown; if (Array.isArray(parsed)) { for (const item of parsed) { if (typeof item === "string" && item.trim()) {
+            seen.add(normalizeNewsUrl(item) || item.trim()); } } } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   return seen; }
 async function writeSeenUrls(db: BunSQLiteDatabase<typeof schema>, seen: Set<string>): Promise<void> {
   const list = Array.from(seen).filter(Boolean).slice(-MAX_STORED_SEEN_URLS); const value = JSON.stringify(list); await db .insert(schema.siteContent)
@@ -51,7 +52,7 @@ async function writeSeenUrls(db: BunSQLiteDatabase<typeof schema>, seen: Set<str
       set: { value, visible: false, updatedAt: new Date() }, }); }
 export async function rememberDismissedNewsUrl(db: BunSQLiteDatabase<typeof schema>, sourceUrl: string,): Promise<void> {
   const norm = normalizeNewsUrl(sourceUrl); if (!norm) return; try { const seen = await readSeenUrls(db); seen.add(norm); await writeSeenUrls(db, seen);
-  } catch { } }
+  } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export async function scanExamNewsRss(db: BunSQLiteDatabase<typeof schema>, opts: { feeds?: ReadonlyArray<ExamNewsFeed>; fetchImpl?: typeof fetch;
     summarizeFn?: (item: ParsedRssItem) => Promise<string | null>; maxNewPerRun?: number; } = {},): Promise<ExamNewsScanResult> {
   const feeds = opts.feeds ?? DEFAULT_EXAM_NEWS_FEEDS; const fetchImpl = opts.fetchImpl ?? fetch;
@@ -68,7 +69,7 @@ export async function scanExamNewsRss(db: BunSQLiteDatabase<typeof schema>, opts
   let insertedCount = 0; let skippedDuplicateCount = 0; for (const item of relevant) { if (insertedCount >= maxNewPerRun) break;
     const normUrl = normalizeNewsUrl(item.link); if (!normUrl || seenUrls.has(normUrl)) { skippedDuplicateCount += 1; continue; }
     let summary = ""; if (opts.summarizeFn) { try { const aiText = await opts.summarizeFn(item); if (aiText && aiText.trim().length >= 20) {
-          summary = aiText.trim().slice(0, 1000); } } catch { } }
+          summary = aiText.trim().slice(0, 1000); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     if (!summary) { summary = buildFallbackSummary(item.title, item.description); }
     await db.insert(schema.siteNews).values({ title: item.title, body: summary, source: item.source, sourceUrl: normUrl, status: "pending", publishedAt: null,
     }); seenUrls.add(normUrl); insertedCount += 1; }

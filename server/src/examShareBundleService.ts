@@ -1,7 +1,8 @@
+import { recordHandledCatchV605, safeParseJsonV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; const initializedBundleDbs = new WeakSet<object>();
 export function ensureExamBundleSchema(db: { run?: (query: unknown) => unknown } | unknown): void { if (!db || typeof db !== "object") return;
   if (initializedBundleDbs.has(db)) return; const runner = db as { run?: (query: unknown) => unknown }; if (typeof runner.run !== "function") return;
-  const safeRun = (stmt: unknown) => { try { runner.run!(stmt); } catch { } }; safeRun(sql`
+  const safeRun = (stmt: unknown) => { try { runner.run!(stmt); } catch (_errV605) { recordHandledCatchV605(_errV605); } }; safeRun(sql`
     CREATE TABLE IF NOT EXISTS exam_share_bundles (
       id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
       code TEXT NOT NULL UNIQUE,
@@ -24,7 +25,7 @@ export function ensureExamBundleSchema(db: { run?: (query: unknown) => unknown }
   `); safeRun(sql`CREATE INDEX IF NOT EXISTS exam_direct_shares_recipient_idx ON exam_direct_shares (recipient_email, status)`);
   safeRun(sql`CREATE INDEX IF NOT EXISTS exam_direct_shares_bundle_idx ON exam_direct_shares (bundle_id)`); initializedBundleDbs.add(db); }
 export type ExamBundleRef = { kind: "library" | "generated"; id: number }; export function parseBundleExamRefs(raw: string): ExamBundleRef[] { try {
-    const parsed: unknown = JSON.parse(raw); if (!Array.isArray(parsed)) return []; const seen = new Set<string>(); const out: ExamBundleRef[] = [];
+    const parsed: unknown = safeParseJsonV605(raw); if (!Array.isArray(parsed)) return []; const seen = new Set<string>(); const out: ExamBundleRef[] = [];
     for (const item of parsed) { if (typeof item === "number" && Number.isInteger(item) && item > 0) { const key = `library:${item}`; if (!seen.has(key)) {
           seen.add(key); out.push({ kind: "library", id: item }); } } else if (item && typeof item === "object") {
         const kindRaw = (item as { kind?: unknown }).kind; const idRaw = Number((item as { id?: unknown }).id);

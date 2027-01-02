@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { sql } from "drizzle-orm"; export type FeedbackSqliteDb = { run: (query: ReturnType<typeof sql.raw>) => unknown;
   all: <T = Record<string, unknown>>(query: ReturnType<typeof sql.raw>) => T[]; }; const ensuredDbs = new WeakSet<object>();
 export function normalizeSchoolScheduleKey(raw: string): string { return String(raw ?? "") .normalize("NFD") .replace(/[\u0300-\u036f]/g, "")
@@ -43,7 +44,7 @@ export function ensureFeedbackAndSchoolExamsSchema(db: FeedbackSqliteDb): void {
     `)); const cols = db.all<{ name: string }>(sql.raw("PRAGMA table_info(students)"));
     if (cols.length > 0 && !cols.some((c: { name: string }) => c.name === "exam_date_confirmed_term")) {
       db.run(sql.raw("ALTER TABLE students ADD COLUMN exam_date_confirmed_term TEXT NOT NULL DEFAULT ''")); }
-    ensuredDbs.add(db as unknown as object); } catch { } }
+    ensuredDbs.add(db as unknown as object); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export interface SchoolExamScheduleRow { id: number; schoolName: string; schoolKey: string; grade: "all" | "10" | "11" | "12";
   examKind: "GK1" | "HK1" | "GK2" | "HK2"; examDate: string; note: string; updatedAt: number; }
 export function listSchoolExamSchedulesRaw(db: FeedbackSqliteDb): SchoolExamScheduleRow[] { ensureFeedbackAndSchoolExamsSchema(db); const rows = db.all<{

@@ -1,6 +1,7 @@
+import { safeParseJsonV605 } from "../runtimeSafetyV605";
 export const MAX_SOCRATIC_TURNS = 4; export interface SocraticMessage { role: "student" | "tutor"; text: string; at: number; }
 export function parseSocraticMessages(json: string | null | undefined): SocraticMessage[] { if (!json) return []; try {
-    const parsed: unknown = JSON.parse(json); if (!Array.isArray(parsed)) return []; const out: SocraticMessage[] = []; for (const item of parsed) {
+    const parsed: unknown = safeParseJsonV605(json); if (!Array.isArray(parsed)) return []; const out: SocraticMessage[] = []; for (const item of parsed) {
       if (!item || typeof item !== "object") continue; const record = item as Record<string, unknown>;
       if (record.role !== "student" && record.role !== "tutor") continue; if (typeof record.text !== "string" || !record.text.trim()) continue; out.push({
         role: record.role, text: record.text, at: typeof record.at === "number" ? record.at : 0, }); }

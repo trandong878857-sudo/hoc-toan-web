@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { createHash } from "node:crypto"; import { existsSync, readFileSync } from "node:fs"; import { join } from "node:path";
 import { sql } from "drizzle-orm"; import type { SqliteLike } from "./libraryVisibilityMigration"; export const MIGRATION_0072_TAG = "0072_casio_skills";
 export const MIGRATION_0073_TAG = "0073_casio_skills_kntt"; export const MIGRATION_0074_TAG = "0074_casio_access_tiers";
@@ -51,7 +52,7 @@ export type CasioLockReason = "login_required" | "plus_required" | null; export 
   const upper = String(code ?? "").trim().toUpperCase(); if (viewerRole === "student_free" && unlockedCodesToday?.has(upper)) {
     return { locked: false, lockReason: null, unlockedToday: true }; }
   return { locked: true, lockReason: "plus_required", unlockedToday: false }; }
-export function parseCasioKeys(json: string): string[] { try { const parsed: unknown = JSON.parse(json || "[]");
+export function parseCasioKeys(json: string): string[] { try { const parsed: unknown = safeParseJsonV605(json || "[]");
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []; } catch { return []; } }
 export type DefaultCasioSkillSeed = { code: string; topic: string; badge: string; title: string; promptTex: string; steps580Tex: string; steps880Tex: string;
   keys580: string[]; keys880: string[]; expectedTex: string; tipTex: string; sortOrder: number; };
@@ -117,7 +118,7 @@ export const DEFAULT_CASIO_SKILL_SEEDS: ReadonlyArray<DefaultCasioSkillSeed> = [
     .replace(/[\u0300-\u036f]/g, "") .replace(/[đĐ]/g, "d") .toLowerCase() .replace(/[^a-z0-9-]+/g, "-") .replace(/^-+|-+$/g, "") .slice(0, 64); }
 export function parseCasioSkillCodes(raw: string | ReadonlyArray<string> | null | undefined): string[] { if (!raw) return []; let list: unknown[];
   if (Array.isArray(raw)) { list = raw; } else if (typeof raw === "string") { const trimmed = raw.trim(); if (!trimmed) return []; try {
-      const parsed = JSON.parse(trimmed) as unknown; if (!Array.isArray(parsed)) return []; list = parsed; } catch { return []; } } else { return []; }
+      const parsed = safeParseJsonV605(trimmed) as unknown; if (!Array.isArray(parsed)) return []; list = parsed; } catch { return []; } } else { return []; }
   const seen = new Set<string>(); const out: string[] = []; for (const item of list) { if (typeof item !== "string") continue;
     const clean = normalizeCasioSkillCode(item); if (clean && !seen.has(clean)) { seen.add(clean); out.push(clean); } }
   return out; }
@@ -129,7 +130,7 @@ function tableExists(sqlite: SqliteLike, tableName: string): boolean { const row
 function recordMigrationIfNeeded(sqlite: SqliteLike, drizzleDir: string, tag: string = MIGRATION_0072_TAG): boolean {
   if (!tableExists(sqlite, "__drizzle_migrations")) return false; const sqlPath = join(drizzleDir, `${tag}.sql`);
   const journalPath = join(drizzleDir, "meta", "_journal.json"); if (!existsSync(sqlPath) || !existsSync(journalPath)) return false;
-  const sqlText = readFileSync(sqlPath, "utf8"); const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+  const sqlText = readFileSync(sqlPath, "utf8"); const journal = safeParseJsonV605(readFileSync(journalPath, "utf8")) as {
     entries?: Array<{ tag?: string; when?: number }>; }; const entry = journal.entries?.find((e) => e.tag === tag);
   if (!entry || typeof entry.when !== "number") return false; const hash = createHash("sha256").update(sqlText).digest("hex"); const existing = sqlite
     .query("SELECT hash FROM `__drizzle_migrations` WHERE hash = ? LIMIT 1") .get(hash) as { hash?: string } | null; if (existing?.hash) return false; sqlite
@@ -217,7 +218,7 @@ export function ensureCasioSkillsMigration(sqlite: SqliteLike, drizzleDir?: stri
       if (!r.grade || r.grade === 0) { const inferredG = inferCasioGradeFromMeta({ grade: r.grade, code: r.code || r.skill_code, topic: r.topic,
           chapterTitle: r.chapter_title, title: r.title, }); if (inferredG > 0) updGrade.run(inferredG, r.id); }
       if (r.chapter_number === null || r.chapter_number === undefined) { const inferredC = inferCasioChapterNumber({ chapterNumber: r.chapter_number,
-          chapterTitle: r.chapter_title, topic: r.topic, }); if (inferredC !== null) updChap.run(inferredC, r.id); } } } catch { }
+          chapterTitle: r.chapter_title, topic: r.topic, }); if (inferredC !== null) updChap.run(inferredC, r.id); } } } catch (_errV605) { recordHandledCatchV605(_errV605); }
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `casio_skills_skill_code_unique` ON `casio_skills` (`skill_code`)");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS `bank_questions_external_code_unique` ON `bank_questions` (`external_code`)");
   sqlite.exec("CREATE INDEX IF NOT EXISTS `bank_questions_casio_skill_code_idx` ON `bank_questions` (`casio_skill_code`)");
@@ -239,7 +240,7 @@ const initializedCasioSkillDbs = new WeakSet<object>(); export function ensureCa
   if (!db || typeof db !== "object") return; if (initializedCasioSkillDbs.has(db)) return; initializedCasioSkillDbs.add(db); const d = db as {
     run?: (q: ReturnType<typeof sql>) => unknown; all?: <T = Record<string, unknown>>(q: ReturnType<typeof sql>) => T[]; $client?: SqliteLike; };
   if (d.$client && typeof d.$client.exec === "function" && typeof d.$client.query === "function") { try { ensureCasioSkillsMigration(d.$client, drizzleDir);
-      return; } catch { } }
+      return; } catch (_errV605) { recordHandledCatchV605(_errV605); } }
   if (typeof d.run !== "function" || typeof d.all !== "function") return; try { d.run(sql`
       CREATE TABLE IF NOT EXISTS casio_skills (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -263,7 +264,7 @@ const initializedCasioSkillDbs = new WeakSet<object>(); export function ensureCa
       )
     `); const cols = d.all<{ name?: string }>(sql`PRAGMA table_info(bank_questions)`) ?? [];
     if (cols.length > 0 && !cols.some((c) => c.name === "casio_skill_codes")) { try {
-        d.run(sql`ALTER TABLE bank_questions ADD COLUMN casio_skill_codes TEXT NOT NULL DEFAULT '[]'`); } catch { } }
+        d.run(sql`ALTER TABLE bank_questions ADD COLUMN casio_skill_codes TEXT NOT NULL DEFAULT '[]'`); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     const cntRows = d.all<{ c?: number }>(sql`SELECT COUNT(*) AS c FROM casio_skills`) ?? []; if ((cntRows[0]?.c ?? 0) === 0) { const now = Date.now();
       for (const s of DEFAULT_CASIO_SKILL_SEEDS) { d.run(sql`
           INSERT OR IGNORE INTO casio_skills (
@@ -276,4 +277,4 @@ const initializedCasioSkillDbs = new WeakSet<object>(); export function ensureCa
             ${s.steps580Tex}, ${s.steps880Tex}, ${JSON.stringify(s.keys580)}, ${JSON.stringify(s.keys880)},
             ${s.expectedTex}, ${s.tipTex}, ${null}, ${1}, ${s.sortOrder}, ${0}, ${now}
           )
-        `); } } } catch { } }
+        `); } } } catch (_errV605) { recordHandledCatchV605(_errV605); } }

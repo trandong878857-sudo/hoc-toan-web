@@ -70,7 +70,7 @@ export function readinessCheckFor(exam: RecommendableExam, context: { coldStart?
 export function resolveIncludePastTerms(input: { isStudent: boolean; includePastTerms?: boolean; }): boolean {
   return input.includePastTerms ?? !input.isStudent; }
 export function resolveLibraryPagination(input: { isStudent: boolean; limit?: number; offset?: number; }): { limit: number | null; offset: number } {
-  if (!input.isStudent) return { limit: null, offset: 0 }; const limit = input.limit === undefined || !Number.isFinite(input.limit) ? 12
+  if (!input.isStudent) return { limit: null, offset: 0 }; const limit = input.limit === undefined || !Number.isFinite(input.limit) ? 50
     : Math.min(1000, Math.max(1, Math.floor(input.limit))); const offset = input.offset === undefined || !Number.isFinite(input.offset) ? 0
     : Math.max(0, Math.floor(input.offset)); return { limit, offset }; }
 export function paginateExams<T>(exams: T[], pagination: { limit: number | null; offset: number },): { page: T[]; totalExams: number; hasMore: boolean } {

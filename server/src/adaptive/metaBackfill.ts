@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "../runtimeSafetyV605";
 import { and, eq } from "drizzle-orm"; import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"; import * as schema from "../schema";
 import { knowledgeCodeFromBankLesson, knowledgeCodeFromCourseLesson } from "./seedKnowledge";
 import { parseWrongDiagnoses, selectShortAnswerDiagnosisQueue } from "./wrongDiagnosis"; export type MetaQuestionSource = "bank" | "library" | "lesson";
@@ -23,7 +24,7 @@ export function termFromExamTitle(title: string): string | null { const text = `
   for (const term of ["GK1", "HK1", "GK2", "HK2"] as const) { if (new RegExp(`\\b${term}\\b`).test(text)) return term; }
   if (/GIỮA KỲ I\b|GIỮA KÌ 1\b/.test(text)) return "GK1"; if (/GIỮA KỲ II\b|GIỮA KÌ 2\b/.test(text)) return "GK2";
   if (/CUỐI KỲ I\b|HỌC KỲ I\b/.test(text)) return "HK1"; if (/CUỐI KỲ II\b|HỌC KỲ II\b/.test(text)) return "HK2"; return null; }
-export function parseKnowledgeCodesJson(json: string | null | undefined): string[] { if (!json) return []; try { const parsed: unknown = JSON.parse(json);
+export function parseKnowledgeCodesJson(json: string | null | undefined): string[] { if (!json) return []; try { const parsed: unknown = safeParseJsonV605(json);
     if (!Array.isArray(parsed)) return []; return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
       .map((item) => item.trim()); } catch { return []; } }
 export interface ComputedMeta { knowledgeCodes: string[]; difficultyLevel: number; expectedTimeMs: number; }
@@ -53,7 +54,7 @@ export interface MetaEnrichCandidate { questionSource: MetaQuestionSource; quest
 export interface MetaBackfillOptions { dryRun?: boolean; force?: boolean; aiLimit?: number; enrich?: (candidate: MetaEnrichCandidate) => Promise<{
     distractorReasonsJson?: string; formulaSummaryTex?: string; } | null>; }
 interface ScannedQuestion extends MetaEnrichCandidate { computed: ComputedMeta; }
-function safeOptions(json: string | null | undefined): string[] { try { const parsed: unknown = JSON.parse(json ?? "[]");
+function safeOptions(json: string | null | undefined): string[] { try { const parsed: unknown = safeParseJsonV605(json ?? "[]");
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; } }
 const PRIORITY_EXAM_TYPES = new Set(["GK2", "HK2", "V-ACT", "ĐGNL"]); export async function runAdaptiveMetaBackfill(db: Db, options: MetaBackfillOptions = {},
 ): Promise<MetaBackfillStats> { const dryRun = options.dryRun ?? false; const force = options.force ?? false;
@@ -125,7 +126,7 @@ const PRIORITY_EXAM_TYPES = new Set(["GK2", "HK2", "V-ACT", "ĐGNL"]); export as
           .from(schema.questionAdaptiveMeta) .where(and(eq(schema.questionAdaptiveMeta.questionSource, candidate.questionSource),
             eq(schema.questionAdaptiveMeta.questionId, candidate.questionId),)).limit(1); if (!target) continue;
         await db.update(schema.questionAdaptiveMeta).set(patch) .where(eq(schema.questionAdaptiveMeta.id, target.id));
-        effectiveMeta.set(key, { ...meta, ...patch }); aiEnriched += 1; } catch { } } }
+        effectiveMeta.set(key, { ...meta, ...patch }); aiEnriched += 1; } catch (_errV605) { recordHandledCatchV605(_errV605); } } }
   let remainingWithoutDistractor = 0; for (const question of scanned) { const meta = effectiveMeta.get(`${question.questionSource}:${question.questionId}`);
     if (!meta || parseWrongDiagnoses(meta.distractorReasonsJson).length === 0) { remainingWithoutDistractor += 1; } }
   return { scanned: scanned.length, created, updatedByRules, aiEnriched, remainingWithoutDistractor, termUpdated, dryRun, }; }

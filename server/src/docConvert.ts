@@ -1,3 +1,4 @@
+import { recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { spawn } from "node:child_process"; import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os"; import { join } from "node:path"; const OLE2_CFBF_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
 export function isLegacyDocBytes(bytes: Uint8Array): boolean { if (bytes.byteLength < OLE2_CFBF_MAGIC.length) return false;
@@ -20,7 +21,7 @@ export async function convertDocToDocxIfNeeded(bytes: Uint8Array, fileName: stri
             stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, HOME: tmpDir, TMPDIR: tmpDir, }, },); const errChunks: Buffer[] = [];
         let settled = false; const done = (code: number) => { if (settled) return; settled = true; clearTimeout(timer);
           resolve({ code, stderr: Buffer.concat(errChunks).toString("utf-8").trim() }); }; const timer = setTimeout(() => { try { child.kill("SIGKILL");
-          } catch { }
+          } catch (_errV605) { recordHandledCatchV605(_errV605); }
           done(-1); }, 45_000); child.stderr?.on("data", (d: Buffer) => errChunks.push(Buffer.from(d))); child.on("error", (err) => {
           errChunks.push(Buffer.from(String(err?.message ?? err))); done(-1); }); child.on("close", (code) => done(code ?? -1)); } catch (err) {
         resolve({ code: -1, stderr: err instanceof Error ? err.message : String(err) }); } }); if (result.code !== 0 || !existsSync(outputPath)) {
@@ -30,4 +31,4 @@ export async function convertDocToDocxIfNeeded(bytes: Uint8Array, fileName: stri
     const outBuf = readFileSync(outputPath); if (outBuf.byteLength < 4 || outBuf[0] !== 0x50 || outBuf[1] !== 0x4b) {
       throw new Error("Tệp .docx sinh ra từ LibreOffice không hợp lệ."); }
     return { bytes: new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength), fileName: toDocxFileName(fileName), }; } finally { try {
-      rmSync(tmpDir, { recursive: true, force: true }); } catch { } } }
+      rmSync(tmpDir, { recursive: true, force: true }); } catch (_errV605) { recordHandledCatchV605(_errV605); } } }

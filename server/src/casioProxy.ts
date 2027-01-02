@@ -1,3 +1,4 @@
+import { safeParseJsonV605, recordHandledCatchV605 } from "./runtimeSafetyV605";
 import { injectCasioFitAndScrollbarHtml } from "./casioViewportResponseEnhancer"; import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, posix, resolve, sep } from "node:path"; export type CasioModel = "580" | "880";
 export const CASIO_UPSTREAMS: Record<CasioModel, string> = { "580": "https://bitex-calculator-beta.netlify.app",
@@ -263,7 +264,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
             raw = String(Number(exp.value.toPrecision(12)));
           }
         }
-      } catch (e) {}
+      } catch (e) { void e; }
     }
     miniText.textContent = raw ? raw.slice(0, 90) : 'Màn hình LCD';
   }
@@ -407,7 +408,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
         dispatchingFitResize = true;
         try {
           window.dispatchEvent(new Event('resize'));
-        } catch (e) {}
+        } catch (e) { void e; }
         dispatchingFitResize = false;
       }
       var scheduleRaf = typeof requestAnimationFrame === 'function'
@@ -432,7 +433,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
         if (currentMode === 'fit') applyFitScaleOnly();
       });
       fitRo.observe(document.documentElement);
-    } catch (e) {}
+    } catch (e) { void e; }
   }
 
   // --- Máy trạng thái cảm ứng thống nhất V4 (Chặn tuyệt đối nhảy 2 số 9 -> 99 trên Galaxy Tab 4 / Android WebView & iOS, giữ đủ 99 khi bấm 2 lần thật) ---
@@ -465,7 +466,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
           var label = (keyEl && (keyEl.getAttribute('data-key') || keyEl.getAttribute('data-digit') || keyEl.getAttribute('data-action') || keyEl.id || keyEl.textContent || '')).trim().slice(0, 24);
           window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'CASIO_KEY', key: label }));
         }
-      } catch (err) {}
+      } catch (err) { void err; }
     }
 
     function getKeypadEl() {
@@ -692,7 +693,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
       if (window.parent && window.parent !== window) {
         window.parent.postMessage({ hocgihocdi: 'focusState', focused: !!focused }, '*');
       }
-    } catch (e) {}
+    } catch (e) { void e; }
   }
   window.addEventListener('focus', function () { notifyFocus(true); });
   window.addEventListener('blur', function () { notifyFocus(false); });
@@ -721,7 +722,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
         }
       });
       ro.observe(document.documentElement);
-    } catch (e) {}
+    } catch (e) { void e; }
   }
 
   window.addEventListener('message', function (ev) {
@@ -738,7 +739,7 @@ export function rewriteCasioIndexHtml(rawHtml: string, model: CasioModel, reques
           document.activeElement.blur();
         }
         window.blur();
-      } catch (e) {}
+      } catch (e) { void e; }
       notifyFocus(false);
     } else if (d.bitex === 'ht-view') {
       if (d.mode === 'fit') scheduleApplyViewMode('fit', 1);
@@ -766,12 +767,12 @@ function resolveCachePaths(modelDir: string, relPath: string): { filePath: strin
 function readDiskAsset(modelDir: string, relPath: string): { bytes: Uint8Array; contentType: string } | null {
   const paths = resolveCachePaths(modelDir, relPath); if (!paths || !existsSync(paths.filePath)) return null; try {
     const bytes = new Uint8Array(readFileSync(paths.filePath)); let contentType = inferCasioContentType(relPath); if (existsSync(paths.metaPath)) { try {
-        const parsed = JSON.parse(readFileSync(paths.metaPath, "utf8")) as Partial<CacheMeta>;
-        if (typeof parsed?.contentType === "string" && parsed.contentType.trim()) { contentType = parsed.contentType.trim(); } } catch { } }
+        const parsed = safeParseJsonV605(readFileSync(paths.metaPath, "utf8")) as Partial<CacheMeta>;
+        if (typeof parsed?.contentType === "string" && parsed.contentType.trim()) { contentType = parsed.contentType.trim(); } } catch (_errV605) { recordHandledCatchV605(_errV605); } }
     return { bytes, contentType }; } catch { return null; } }
 function writeDiskAsset(modelDir: string, relPath: string, bytes: Uint8Array, meta: CacheMeta): void { const paths = resolveCachePaths(modelDir, relPath);
   if (!paths) return; try { mkdirSync(dirname(paths.filePath), { recursive: true }); writeFileSync(paths.filePath, bytes);
-    writeFileSync(paths.metaPath, JSON.stringify(meta), "utf8"); } catch { } }
+    writeFileSync(paths.metaPath, JSON.stringify(meta), "utf8"); } catch (_errV605) { recordHandledCatchV605(_errV605); } }
 export async function loadCasioAsset(standaloneDir: string, model: CasioModel, relPath: string, opts?: { forceRefresh?: boolean },): Promise<AssetLoadResult> {
   const modelDir = getCasioCacheModelDir(standaloneDir, model); const cached = readDiskAsset(modelDir, relPath); if (!opts?.forceRefresh && cached) { return {
       ok: true, bytes: cached.bytes, contentType: cached.contentType, fromCache: true, }; }
