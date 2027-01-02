@@ -66,14 +66,14 @@ const configSummary = (config?: ExamShareLinkConfig | null): string => { if (!co
     </div>
     <div className="share-link-grid">
       {showDuration ? <label><span>Thời gian làm bài (phút)</span><input type="number" min={1} max={600} value={draft.durationMinutes} onChange={(e) => set("durationMinutes", e.target.value)} placeholder="Mặc định: 90" aria-label="Thời gian làm bài (phút)" /></label> : null}
-      <label><span>Mở đề lúc (trống = mở ngay)</span><input type="datetime-local" value={draft.openAt} onChange={(e) => set("openAt", e.target.value)} /></label>
-      <label><span>Đóng đề lúc (trống = không tự đóng)</span><input type="datetime-local" value={draft.closeAt} onChange={(e) => set("closeAt", e.target.value)} /></label>
-      <label><span>Mật khẩu đề thi (không bắt buộc)</span><input type="password" value={draft.password} onChange={(e) => set("password", e.target.value)} autoComplete="off" placeholder={editing ? "Để trống để giữ mật khẩu cũ" : "Để trống nếu không đặt mật khẩu"} /></label>
+      <label><span>Mở đề lúc (trống = mở ngay)</span><input aria-label="Nhập nội dung" type="datetime-local" value={draft.openAt} onChange={(e) => set("openAt", e.target.value)} /></label>
+      <label><span>Đóng đề lúc (trống = không tự đóng)</span><input aria-label="Nhập nội dung" type="datetime-local" value={draft.closeAt} onChange={(e) => set("closeAt", e.target.value)} /></label>
+      <label><span>Mật khẩu đề thi (không bắt buộc)</span><input aria-label="Nhập nội dung" type="password" value={draft.password} onChange={(e) => set("password", e.target.value)} autoComplete="off" placeholder={editing ? "Để trống để giữ mật khẩu cũ" : "Để trống nếu không đặt mật khẩu"} /></label>
       {editing ? <label className="share-link-check"><input type="checkbox" checked={draft.clearPassword} onChange={(e) => set("clearPassword", e.target.checked)} /> Gỡ mật khẩu đã đặt</label> : null}
-      <label><span>Ai được vào làm bài</span><select value={draft.accessMode} onChange={(e) => set("accessMode", e.target.value as ExamShareAccessMode)}>{(Object.keys(ACCESS_MODE_LABELS) as ExamShareAccessMode[]).map((value) => <option key={value} value={value}>{ACCESS_MODE_LABELS[value]}</option>)}</select></label>
+      <label><span>Ai được vào làm bài</span><select aria-label="Chọn tùy chọn" value={draft.accessMode} onChange={(e) => set("accessMode", e.target.value as ExamShareAccessMode)}>{(Object.keys(ACCESS_MODE_LABELS) as ExamShareAccessMode[]).map((value) => <option key={value} value={value}>{ACCESS_MODE_LABELS[value]}</option>)}</select></label>
       <label style={{ gridColumn: "1 / -1" }}>
         <span>Khảo công thức 90 giây trước khi tính giờ</span>
-        <select value={draft.formulaGateMode} onChange={(e) => set("formulaGateMode", e.target.value as ExamFormulaGateMode)}>
+        <select aria-label="Chọn tùy chọn" value={draft.formulaGateMode} onChange={(e) => set("formulaGateMode", e.target.value as ExamFormulaGateMode)}>
           {(["recommended", "required", "off"] as ExamFormulaGateMode[]).map((value) => (
             <option key={value} value={value}>{FORMULA_GATE_LABELS[value]}</option>))}
         </select>
@@ -81,7 +81,7 @@ const configSummary = (config?: ExamShareLinkConfig | null): string => { if (!co
           Tự lọc 6 công thức sát nội dung đề; đồng hồ làm bài chỉ bắt đầu đếm sau khi học sinh khảo xong.
         </small>
       </label>
-      <label><span>Khi nào hiện điểm cho học sinh</span><select value={draft.resultVisibility} onChange={(e) => set("resultVisibility", e.target.value as ExamShareResultVisibility)}>{(Object.keys(RESULT_VISIBILITY_LABELS) as ExamShareResultVisibility[]).map((value) => <option key={value} value={value}>{RESULT_VISIBILITY_LABELS[value]}</option>)}</select></label>
+      <label><span>Khi nào hiện điểm cho học sinh</span><select aria-label="Chọn tùy chọn" value={draft.resultVisibility} onChange={(e) => set("resultVisibility", e.target.value as ExamShareResultVisibility)}>{(Object.keys(RESULT_VISIBILITY_LABELS) as ExamShareResultVisibility[]).map((value) => <option key={value} value={value}>{RESULT_VISIBILITY_LABELS[value]}</option>)}</select></label>
       <label className="share-link-check"><input type="checkbox" checked={draft.showAnswers} onChange={(e) => set("showAnswers", e.target.checked)} /> Cho xem đáp án đúng và lời giải</label>
       <label className="share-link-check"><input type="checkbox" checked={draft.hideWrongAnswers} disabled={!draft.showAnswers} onChange={(e) => set("hideWrongAnswers", e.target.checked)} /> Ẩn đáp án của câu làm sai (chỉ hiện đáp án câu đúng)</label>
     </div>
@@ -193,7 +193,7 @@ function EssayGradingModal({ attemptId, linkId, onClose, }: { attemptId: number;
                   <label className="essay-score-field">
                     <span>Điểm câu {current.position} (tối đa {fmtShareScore(current.maxPointsHundredths)}đ)</span>
                     <div className="essay-score-input-row">
-                      <input
+                      <input aria-label="0"
                         type="number"
                         min={0}
                         max={Number((current.maxPointsHundredths / 100).toFixed(2))}
@@ -209,7 +209,7 @@ function EssayGradingModal({ attemptId, linkId, onClose, }: { attemptId: number;
                   </label>
                   <label className="essay-score-field">
                     <span>Nhận xét ngắn (1–2 dòng)</span>
-                    <textarea
+                    <textarea aria-label="Vd: Tìm đúng q = 3 (+0,5đ), thiếu điều kiện kết luận."
                       rows={2}
                       maxLength={600}
                       value={drafts[current.questionId]?.comment ?? ""}
@@ -431,7 +431,7 @@ export type BundleShareItem = { kind: "library" | "generated"; id: number; title
         </div>
         <label className="bundle-field">
           <span>Tên gói đề (tùy chọn)</span>
-          <input
+          <input aria-label="Nhập nội dung"
             value={bundleTitle}
             onChange={(e) => setBundleTitle(e.target.value)}
             maxLength={180}
@@ -464,7 +464,7 @@ export type BundleShareItem = { kind: "library" | "generated"; id: number; title
               >
                 {createBundle.isPending ? "Đang tạo…" : "Tạo mã mới"}
               </button>
-            </div>) : (<button type="button" className="primary" onClick={() => createBundle.mutate({})}>
+            </div>) : (<button disabled={createBundle.isPending} type="button" className="primary" onClick={() => createBundle.mutate({})}>
               Tạo mã gói đề ({items.length} đề)
             </button>)}
           {createBundle.error ? <p className="error">{formatActionError(createBundle.error)}</p> : null}
@@ -483,7 +483,7 @@ export type BundleShareItem = { kind: "library" | "generated"; id: number; title
             placeholder={"gv.a@truong.edu.vn, gv.b@truong.edu.vn\nhoặc mỗi email 1 dòng…"}
             aria-label="Email giáo viên đồng nghiệp nhận gói đề"
           />
-          <div className="row-actions" style={{ justifyContent: "space-between", alignItems: "center" }}>
+          <div className="row-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
             <button
               type="button"
               className="primary"

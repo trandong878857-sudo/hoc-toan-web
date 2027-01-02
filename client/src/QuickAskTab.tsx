@@ -366,7 +366,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
               </div>) : null}
           </div>) : null}
         <div className="quick-ask-input-row">
-          <input
+          <input aria-label="Nhập nội dung"
             ref={fileInputRef}
             type="file"
             accept="image/*"
@@ -391,7 +391,7 @@ export function QuickAskTab({ accessCode, sessionToken, studentGrade, incomingCo
           >
             {recording ? `⏹ ${recordSec}s` : "🎤 Ghi âm"}
           </button>
-          <textarea
+          <textarea aria-label="Nhập nội dung"
             className="quick-ask-textarea"
             rows={2}
             value={text}

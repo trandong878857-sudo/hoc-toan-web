@@ -83,7 +83,7 @@ export function BlueprintCaptureModal({ open, onClose, accessCode, sessionToken,
         <div className="blueprint-inline-grid">
           <label className="field">
             <span>Kỳ kiểm tra</span>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={examKind}
               onChange={(e) => setExamKind(e.target.value as typeof examKind)}
             >
@@ -99,7 +99,7 @@ export function BlueprintCaptureModal({ open, onClose, accessCode, sessionToken,
           </label>
           <label className="field">
             <span>Ngày thi (nếu đã có)</span>
-            <input
+            <input aria-label="Nhập nội dung"
               type="date"
               value={examDate}
               onChange={(e) => setExamDate(e.target.value)}
@@ -107,7 +107,7 @@ export function BlueprintCaptureModal({ open, onClose, accessCode, sessionToken,
           </label>
         </div>
         <label className="blueprint-upload-box">
-          <input type="file" accept="image/*" capture="environment" onChange={(e) => void onPickFile(e)} />
+          <input aria-label="Nhập nội dung" type="file" accept="image/*" capture="environment" onChange={(e) => void onPickFile(e)} />
           <span>{imageName ? `✓ Đã chọn ảnh: ${imageName}` : "📷 Chụp hoặc chọn ảnh tờ đề cương"}</span>
         </label>
         {imageDataUrl ? (<div className="blueprint-thumb-row">
@@ -122,7 +122,7 @@ export function BlueprintCaptureModal({ open, onClose, accessCode, sessionToken,
           </div>) : null}
         <label className="field">
           <span>Hoặc dán tin nhắn Zalo / ghi chú ngắn</span>
-          <textarea
+          <textarea aria-label="Vd: Thi HK1 60 phút, 12 TN + 2 Đ/S + 4 TLN, ôn Giới hạn dãy số và Quan hệ song song..."
             rows={3}
             value={textNote}
             onChange={(e) => setTextNote(e.target.value)}
@@ -235,7 +235,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
         <div className="profile-form-fields">
           {mode === "edit" ? (<label className="field">
               <span>Họ tên của em</span>
-              <input
+              <input aria-label="Nguyễn Văn A"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Nguyễn Văn A"
@@ -283,7 +283,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
                   value={province}
                   onChange={handleProvinceChange}
                   ariaLabel="Chọn tỉnh / thành phố"
-                />) : (<input
+                />) : (<input aria-label="Ví dụ: Tây Ninh"
                   value={province}
                   onChange={(e) => setProvince(e.target.value)}
                   placeholder="Ví dụ: Tây Ninh"
@@ -299,7 +299,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
                   options={schoolOptions}
                   ariaLabel="Chọn trường đang học"
                   placeholder="Chọn hoặc gõ tên trường…"
-                />) : (<input
+                />) : (<input aria-label="Tên trường của em"
                   value={school}
                   onChange={(e) => setSchool(e.target.value)}
                   placeholder="Tên trường của em"
@@ -313,7 +313,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
                 <span>
                   Điểm kiểm tra Toán gần nhất (0–10) <strong className="required-mark">*</strong>
                 </span>
-                <input
+                <input aria-label="Ví dụ: 6,5"
                   type="number"
                   min={0}
                   max={10}
@@ -329,7 +329,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
                   Mục tiêu điểm cam kết ({fmtVnScore(ladder.minTarget)}–{fmtVnScore(ladder.maxTarget)}đ){" "}
                   <strong className="required-mark">*</strong>
                 </span>
-                <input
+                <input aria-label="Nhập nội dung"
                   type="number"
                   min={ladder.minTarget}
                   max={ladder.maxTarget}
@@ -363,7 +363,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
           {!startOfYear ? (<div className="commitment-two-col">
               <label className="field">
                 <span>Đại số / Giải tích trên lớp đang học</span>
-                <select value={algebraCode} onChange={(e) => setAlgebraCode(e.target.value)}>
+                <select aria-label="Chọn tùy chọn" value={algebraCode} onChange={(e) => setAlgebraCode(e.target.value)}>
                   {algebraOptions.map((opt) => (<option key={opt.code} value={opt.code}>
                       {opt.label}
                     </option>))}
@@ -371,7 +371,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
               </label>
               <label className="field">
                 <span>Hình học trên lớp đang học</span>
-                <select value={geometryCode} onChange={(e) => setGeometryCode(e.target.value)}>
+                <select aria-label="Chọn tùy chọn" value={geometryCode} onChange={(e) => setGeometryCode(e.target.value)}>
                   {geometryOptions.map((opt) => (<option key={opt.code} value={opt.code}>
                       {opt.label}
                     </option>))}
@@ -384,7 +384,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
             <div className="commitment-two-col">
               <label className="field">
                 <span>Kỳ kiểm tra sắp tới</span>
-                <select
+                <select aria-label="Chọn tùy chọn"
                   value={upcomingExamKind}
                   onChange={(e) => setUpcomingExamKind(e.target.value as typeof upcomingExamKind)}
                 >
@@ -396,7 +396,7 @@ export function StudentCommitmentGate({ profile, studentName, accessCode, sessio
               </label>
               <label className="field">
                 <span>Ngày thi dự kiến</span>
-                <input
+                <input aria-label="Nhập nội dung"
                   type="date"
                   value={upcomingExamDate}
                   onChange={(e) => setUpcomingExamDate(e.target.value)}
@@ -500,7 +500,7 @@ export function StudentExamDateModal({ open, mandatory = false, grade, schoolNam
         <div className="commitment-two-col">
           <label className="field">
             <span>Kỳ kiểm tra sắp tới</span>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={examKind}
               onChange={(e) => setExamKind(e.target.value as SchoolExamTermKind)}
             >
@@ -511,7 +511,7 @@ export function StudentExamDateModal({ open, mandatory = false, grade, schoolNam
           </label>
           <label className="field">
             <span>Ngày thi dự kiến</span>
-            <input
+            <input aria-label="Nhập nội dung"
               type="date"
               required
               value={examDate}

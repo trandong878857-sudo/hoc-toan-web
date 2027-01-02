@@ -459,7 +459,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
                   >
                     <label className="field">
                       <span>Mật khẩu tài khoản {authVerifyInfo.email}</span>
-                      <input
+                      <input aria-label="Nhập mật khẩu"
                         type="password"
                         value={verifyPassword}
                         onChange={(e) => setVerifyPassword(e.target.value)}
@@ -606,7 +606,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
                 {selectedPlan.kind === "student_plus" ? (<div className="field" style={{ margin: "10px 0" }}>
                     <span>Mã ưu đãi / Mã giới thiệu của thầy cô (nếu có)</span>
                     <div style={{ display: "flex", gap: 8 }}>
-                      <input
+                      <input aria-label="VD: THAYDONG20"
                         value={promoCodeInput}
                         onChange={(e) => { setPromoCodeInput(e.target.value.toUpperCase()); if (appliedPromo) setAppliedPromo(null);
                           if (promoError) setPromoError(""); }}
@@ -631,7 +631,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
                   <div className="pricing-guest-fields" style={{ display: "grid", gap: 10, margin: "10px 0 12px" }}>
                     <label className="field">
                       <span>Họ và tên <span className="required-mark">*</span></span>
-                      <input
+                      <input aria-label="Ví dụ: Nguyễn Văn A"
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
                         placeholder="Ví dụ: Nguyễn Văn A"
@@ -640,7 +640,7 @@ export function PublicPricingPage({ studentSession, studentCode, onStudentSessio
                     </label>
                     <label className="field">
                       <span>Email của em (hoặc phụ huynh) <span className="required-mark">*</span></span>
-                      <input
+                      <input aria-label="Ví dụ: email@gmail.com"
                         type="email"
                         value={guestEmail}
                         onChange={(e) => setGuestEmail(e.target.value)}

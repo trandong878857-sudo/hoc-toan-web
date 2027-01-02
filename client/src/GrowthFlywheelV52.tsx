@@ -78,13 +78,13 @@ export function StorefrontInstantVideoSearchV52({ isUnlockedLearner = false, onN
         style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
       >
         <input
+          aria-label="Ô dán đề bài tìm Video bài giải 1080p"
           ref={inputRef}
           type="search"
           value={query}
           onFocus={() => ensureInputVisibleAboveMobileKeyboard(inputRef.current)}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Dán câu Toán đang bí (VD: cực trị hàm bậc ba, bất phương trình log, tiệm cận xiên, xác suất)..."
-          aria-label="Ô dán đề bài tìm Video bài giải 1080p"
           style={{ flex: "1 1 260px", minHeight: 46, padding: "10px 14px", borderRadius: 13, border: "1.5px solid rgba(37, 99, 235, 0.38)", fontSize: 16,
             background: "var(--card, #ffffff)", color: "var(--fg, #0f172a)", }}
         />
@@ -141,7 +141,7 @@ export function StorefrontInstantVideoSearchV52({ isUnlockedLearner = false, onN
         >
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
             <span
-              style={{ fontSize: 11, fontWeight: 900, background: "#fbbf24", color: "#0f172a", padding: "2px 10px", borderRadius: 999, }}
+              style={{ fontSize: 11, fontWeight: 900, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", padding: "2px 10px", borderRadius: 999, }}
             >
               ĐÃ XEM HẾT {FREE_DAILY_VIDEO_CAP}/{FREE_DAILY_VIDEO_CAP} VIDEO MIỄN PHÍ HÔM NAY
             </span>
@@ -159,7 +159,7 @@ export function StorefrontInstantVideoSearchV52({ isUnlockedLearner = false, onN
             <button
               type="button"
               onClick={() => { if (onOpenTripwireCheckout) onOpenTripwireCheckout(softPaywallTarget); else goPath("/?tripwire=1"); }}
-              style={{ padding: "9px 16px", borderRadius: 11, border: "none", background: "#fbbf24", color: "#0f172a", fontWeight: 900, fontSize: 13,
+              style={{ padding: "9px 16px", borderRadius: 11, border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 900, fontSize: 13,
                 cursor: "pointer", }}
             >
               ⚡ Mở Vé 7 Ngày 39.000đ · Quét VietQR 3 giây
@@ -182,12 +182,12 @@ export function StorefrontInstantVideoSearchV52({ isUnlockedLearner = false, onN
             const isSummaryOpen = openSummaryQuestionId === qid; return (<article
                 key={qid}
                 style={{ background: "var(--card, #ffffff)", border: "1px solid rgba(148, 163, 184, 0.35)", borderRadius: 15, padding: 13, display: "flex",
-                  flexDirection: "column", justifyContent: "space-between", gap: 10, }}
+                  flexDirection: "column", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10, }}
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "center" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6, alignItems: "center" }}>
                     <span
-                      style={{ fontSize: 11, fontWeight: 800, background: "#eff6ff", color: "#1d4ed8", padding: "2px 8px", borderRadius: 999, }}
+                      style={{ fontSize: 11, fontWeight: 800, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", color: "#1d4ed8", padding: "2px 8px", borderRadius: 999, }}
                     >
                       {hit.grade} · {hit.lesson}
                     </span>
@@ -200,7 +200,6 @@ export function StorefrontInstantVideoSearchV52({ isUnlockedLearner = false, onN
                       <video
                         src={hit.streamUrl}
                         controls
-                        autoPlay
                         controlsList="nodownload"
                         playsInline
                         style={{ width: "100%", borderRadius: 10, maxHeight: 240, background: "#000" }}
@@ -370,7 +369,7 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
               <button
                 type="button"
                 onClick={() => onNavigate("/?tripwire=1")}
-                style={{ padding: "10px 18px", borderRadius: 11, border: "none", background: "#fbbf24", color: "#0f172a", fontWeight: 900, fontSize: 13.5,
+                style={{ padding: "10px 18px", borderRadius: 11, border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 900, fontSize: 13.5,
                   cursor: "pointer", }}
               >
                 ⚡ Mở Vé 7 Ngày 39.000đ · Mở khóa Video sau 3 giây
@@ -415,10 +414,10 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
               ⚡ Thách đấu bạn cùng bàn 3 câu qua Zalo
             </button>
           </div>
-          <p style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+          <p style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
             Xem hiểu Video rồi — em thử tự chọn đáp án câu Đổi số 1–1 dưới đây xem mai lên lớp có ăn chắc điểm câu này không nhé:
           </p>
-          <div style={{ background: "#ffffff", padding: 13, borderRadius: 13, border: "1px solid #cbd5e1", fontSize: 14.5, color: "#0f172a" }}>
+          <div style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", padding: 13, borderRadius: 13, border: "1px solid #cbd5e1", fontSize: 14.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
             <MathText>{String(twin.promptTex)}</MathText>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 9 }}>
@@ -433,7 +432,7 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
                   key={idx}
                   type="button"
                   onClick={() => setPickedTwinIdx(idx)}
-                  style={{ textAlign: "left", padding: "10px 12px", borderRadius: 11, border: `2px solid ${bd}`, background: bg, color: "#0f172a",
+                  style={{ textAlign: "left", padding: "10px 12px", borderRadius: 11, border: `2px solid ${bd}`, background: bg, color: "var(--v6-text-primary, rgb(15, 23, 42))",
                     fontSize: 13.5, fontWeight: 700, cursor: "pointer", }}
                 >
                   <strong style={{ marginRight: 6 }}>{letters[idx] ?? idx + 1}.</strong>
@@ -463,7 +462,7 @@ export function PublicQuestionVideoSeoPageV52({ slug, isUnlockedLearner = false,
                 {!nativeStoreSafe ? (<button
                     type="button"
                     onClick={() => onNavigate("/?tripwire=1")}
-                    style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "#fbbf24", color: "#0f172a", fontWeight: 900, fontSize: 12.5,
+                    style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 900, fontSize: 12.5,
                       cursor: "pointer", }}
                   >
                     ⚡ Mở Vé 7 Ngày 39.000đ ({detail.recommendedCourse?.courseTitle})
@@ -564,7 +563,7 @@ export function PublicClassmateDuelPageV52({ code, onNavigate, }: { code: string
               style={{ background: "var(--card, #ffffff)", border: "1.5px solid rgba(148, 163, 184, 0.35)", borderRadius: 16, padding: 16, display: "flex",
                 flexDirection: "column", gap: 11, }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
                 <strong style={{ color: "#047857" }}>Câu tốc độ 0{q.slot}/03</strong>
                 {gradedItem ? (<span
                     style={{ fontSize: 12, fontWeight: 850, padding: "3px 10px", borderRadius: 999, background: gradedItem.isCorrect ? "#dcfce7" : "#fee2e2",
@@ -590,7 +589,7 @@ export function PublicClassmateDuelPageV52({ code, onNavigate, }: { code: string
                       type="button"
                       disabled={Boolean(result)}
                       onClick={() => setAnswers((prev) => ({ ...prev, [String(q.slot)]: letter }))}
-                      style={{ textAlign: "left", padding: "10px 12px", borderRadius: 11, border: `2px solid ${bd}`, background: bg, color: "#0f172a",
+                      style={{ textAlign: "left", padding: "10px 12px", borderRadius: 11, border: `2px solid ${bd}`, background: bg, color: "var(--v6-text-primary, rgb(15, 23, 42))",
                         fontSize: 13.5, fontWeight: 700, cursor: result ? "default" : "pointer", }}
                     >
                       <strong style={{ marginRight: 6 }}>{letter}.</strong>
@@ -616,7 +615,6 @@ export function PublicClassmateDuelPageV52({ code, onNavigate, }: { code: string
                       {openVideoSlot === q.slot ? (<video
                           src={gradedItem.videoStreamUrl}
                           controls
-                          autoPlay
                           controlsList="nodownload"
                           playsInline
                           style={{ width: "100%", marginTop: 8, borderRadius: 10, maxHeight: 300, background: "#000" }}
@@ -656,7 +654,7 @@ export function PublicClassmateDuelPageV52({ code, onNavigate, }: { code: string
                 <button
                   type="button"
                   onClick={() => onNavigate("/?tripwire=1")}
-                  style={{ padding: "10px 16px", borderRadius: 11, border: "none", background: "#fbbf24", color: "#0f172a", fontWeight: 900, fontSize: 13,
+                  style={{ padding: "10px 16px", borderRadius: 11, border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 900, fontSize: 13,
                     cursor: "pointer", }}
                 >
                   ⚡ Mở Vé Học &amp; Thi Thử 7 Ngày (39.000đ)

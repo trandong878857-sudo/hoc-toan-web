@@ -175,27 +175,27 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
         const pos = token === "BACKSPACE" ? Math.max(0, start - (start === end ? 1 : 0)) : start + token.length; el.setSelectionRange(pos, pos); } }, 0); };
   return (<div
       aria-label="SAT Built-in Graphing Calculator (Bluebook Edition · Zero API Cost)"
-      style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 490, background: "#ffffff", color: "#0f172a", border: "1px solid #cbd5e1",
+      style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 490, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", border: "1px solid #cbd5e1",
         borderRadius: 8, overflow: "hidden", fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", }}
     >
       { }
       <div style={{ display: "flex", flex: 1, minHeight: 330, position: "relative", overflow: "hidden" }}>
         {sidebarOpen ? (<div
             style={{ width: "41%", minWidth: 250, maxWidth: 370, borderRight: "1px solid #cbd5e1", display: "flex", flexDirection: "column",
-              background: "#ffffff", zIndex: 4, }}
+              background: "var(--v6-bg-surface, rgb(255, 255, 255))", zIndex: 4, }}
           >
             { }
             <div
-              style={{ height: 38, background: "#f1f5f9", borderBottom: "1px solid #cbd5e1", display: "flex", alignItems: "center",
-                justifyContent: "space-between", padding: "0 8px", position: "relative", }}
+              style={{ height: 44, background: "var(--v6-bg-muted, rgb(241, 245, 249))", borderBottom: "1px solid #cbd5e1", display: "flex", alignItems: "center",
+                justifyContent: "space-between", flexWrap: "wrap" as const, padding: "0 8px", position: "relative", }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
                 <button
                   type="button"
                   title="Thêm Biểu thức, Bảng số liệu (x₁, y₁) hoặc Ghi chú"
                   onClick={() => setAddMenuOpen((v) => !v)}
-                  style={{ height: 28, padding: "0 10px", borderRadius: 5, border: "1px solid #94a3b8", background: "#ffffff", fontWeight: 800, fontSize: 15,
-                    color: "#0f172a", cursor: "pointer", }}
+                  style={{ height: 44, padding: "0 10px", borderRadius: 5, border: "1px solid #94a3b8", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 800, fontSize: 15,
+                    color: "var(--v6-text-primary, rgb(15, 23, 42))", cursor: "pointer", }}
                 >
                   +
                 </button>
@@ -204,7 +204,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   title="Hoàn tác (Undo)"
                   disabled={!history.length}
                   onClick={handleUndo}
-                  style={{ height: 28, padding: "0 7px", borderRadius: 5, border: "1px solid transparent", background: "transparent",
+                  style={{ height: 44, padding: "0 7px", borderRadius: 5, border: "1px solid transparent", background: "transparent",
                     opacity: history.length ? 1 : 0.38, fontWeight: 700, fontSize: 14, cursor: history.length ? "pointer" : "default", }}
                 >
                   ↶
@@ -214,7 +214,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   title="Làm lại (Redo)"
                   disabled={!future.length}
                   onClick={handleRedo}
-                  style={{ height: 28, padding: "0 7px", borderRadius: 5, border: "1px solid transparent", background: "transparent",
+                  style={{ height: 44, padding: "0 7px", borderRadius: 5, border: "1px solid transparent", background: "transparent",
                     opacity: future.length ? 1 : 0.38, fontWeight: 700, fontSize: 14, cursor: future.length ? "pointer" : "default", }}
                 >
                   ↷
@@ -225,7 +225,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   type="button"
                   title="Xóa sạch làm bài mới"
                   onClick={() => { commitItems(() => makeInitialItems([""])); setPinnedPts([]); }}
-                  style={{ height: 26, padding: "0 7px", borderRadius: 5, border: "1px solid #cbd5e1", background: "#ffffff", fontSize: 11, fontWeight: 700,
+                  style={{ height: 44, padding: "0 7px", borderRadius: 5, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontSize: 11, fontWeight: 700,
                     color: "#475569", cursor: "pointer", }}
                 >
                   Làm mới
@@ -234,35 +234,35 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   type="button"
                   title="Thu gọn danh sách biểu thức"
                   onClick={() => setSidebarOpen(false)}
-                  style={{ height: 26, padding: "0 7px", borderRadius: 5, border: "1px solid #cbd5e1", background: "#ffffff", fontWeight: 800, fontSize: 13,
-                    color: "#334155", cursor: "pointer", }}
+                  style={{ height: 44, padding: "0 7px", borderRadius: 5, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 800, fontSize: 13,
+                    color: "var(--v6-text-secondary, rgb(51, 65, 85))", cursor: "pointer", }}
                 >
                   «
                 </button>
               </div>
               { }
               {addMenuOpen ? (<div
-                  style={{ position: "absolute", top: 38, left: 6, background: "#ffffff", border: "1px solid #94a3b8", borderRadius: 7,
+                  style={{ position: "absolute", top: 38, left: 6, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #94a3b8", borderRadius: 7,
                     boxShadow: "0 10px 24px rgba(15,23,42,0.16)", zIndex: 30, minWidth: 195, overflow: "hidden", }}
                 >
                   <button
                     type="button"
                     onClick={() => addExpressionItem("")}
-                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #f1f5f9", background: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #f1f5f9", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
                   >
                     f(x) &nbsp;Biểu thức / Phương trình
                   </button>
                   <button
                     type="button"
                     onClick={addTableItem}
-                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #f1f5f9", background: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", borderBottom: "1px solid #f1f5f9", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
                   >
                     ⊞ &nbsp;Bảng số liệu (x₁, y₁)
                   </button>
                   <button
                     type="button"
                     onClick={addNoteItem}
-                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", background: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+                    style={{ width: "100%", textAlign: "left", padding: "8px 12px", border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
                   >
                     ❝ &nbsp;Ghi chú nháp
                   </button>
@@ -270,7 +270,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
             </div>
             { }
             <div style={{ flex: 1, overflowY: "auto" }}>
-              {items.map((it, idx) => { const ev = evaluated[idx]; const isSelectedRow = activeId === it.id; return (<div
+              {items.map((it, idx) => { const ev = evaluated[idx]; const isSelectedRow = activeId === it.id; return (<div role="button" tabIndex={0}
                     key={it.id}
                     onClick={() => setActiveId(it.id)}
                     style={{ display: "flex", borderBottom: "1px solid #cbd5e1", background: isSelectedRow ? "#f8fafc" : "#ffffff",
@@ -278,7 +278,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   >
                     { }
                     <div
-                      style={{ width: 36, background: "#f1f5f9", borderRight: "1px solid #e2e8f0", display: "flex", flexDirection: "column",
+                      style={{ width: 36, background: "var(--v6-bg-muted, rgb(241, 245, 249))", borderRight: "1px solid #e2e8f0", display: "flex", flexDirection: "column",
                         alignItems: "center", paddingTop: 6, paddingBottom: 6, gap: 5, flexShrink: 0, userSelect: "none", }}
                     >
                       <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>{idx + 1}</span>
@@ -295,8 +295,8 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                     { }
                     <div style={{ flex: 1, padding: "7px 8px", minWidth: 0, display: "grid", gap: 6 }}>
                       {it.itemKind === "table" ? (<div>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 5 }}>
-                            <span style={{ fontSize: 11.5, fontWeight: 800, color: "#334155" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", marginBottom: 5 }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 800, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                               Bảng dữ liệu (x<sub>{it.tableSubscript ?? 1}</sub>, y<sub>{it.tableSubscript ?? 1}</sub>)
                             </span>
                             <button
@@ -309,7 +309,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                           </div>
                           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                             <thead>
-                              <tr style={{ background: "#f1f5f9" }}>
+                              <tr style={{ background: "var(--v6-bg-muted, rgb(241, 245, 249))" }}>
                                 <th style={{ border: "1px solid #cbd5e1", padding: "3px 6px", width: "50%" }}>
                                   x<sub>{it.tableSubscript ?? 1}</sub>
                                 </th>
@@ -321,7 +321,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                             <tbody>
                               {(it.tableRows ?? []).map((row, rIdx) => (<tr key={rIdx}>
                                   <td style={{ border: "1px solid #cbd5e1", padding: 0 }}>
-                                    <input
+                                    <input aria-label="Nhập nội dung"
                                       value={row.x}
                                       onChange={(e) => { const val = e.target.value; commitItems((prev) => prev.map((x) => { if (x.id !== it.id) return x;
                                             const nr = [...(x.tableRows ?? [])]; nr[rIdx] = { ...nr[rIdx]!, x: val }; return { ...x, tableRows: nr }; }),); }}
@@ -329,7 +329,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                     />
                                   </td>
                                   <td style={{ border: "1px solid #cbd5e1", padding: 0 }}>
-                                    <input
+                                    <input aria-label="Nhập nội dung"
                                       value={row.y}
                                       onChange={(e) => { const val = e.target.value; commitItems((prev) => prev.map((x) => { if (x.id !== it.id) return x;
                                             const nr = [...(x.tableRows ?? [])]; nr[rIdx] = { ...nr[rIdx]!, y: val }; return { ...x, tableRows: nr }; }),); }}
@@ -344,28 +344,28 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                               type="button"
                               onClick={() => commitItems((prev) => prev.map((x) =>
                                     x.id === it.id ? { ...x, tableRows: [...(x.tableRows ?? []), { x: "", y: "" }] } : x,),) }
-                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #cbd5e1", background: "#fff", fontWeight: 700, cursor: "pointer" }}
+                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 700, cursor: "pointer" }}
                             >
                               + Dòng
                             </button>
                             <button
                               type="button"
                               onClick={() => addExpressionItem(`y${it.tableSubscript ?? 1} ~ m*x${it.tableSubscript ?? 1} + b`)}
-                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #93c5fd", background: "#eff6ff", color: "#1d4ed8", fontWeight: 700, cursor: "pointer" }}
+                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #93c5fd", background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", color: "#1d4ed8", fontWeight: 700, cursor: "pointer" }}
                             >
                               ~ Hồi quy bậc 1
                             </button>
                             <button
                               type="button"
                               onClick={() => addExpressionItem(`y${it.tableSubscript ?? 1} ~ a*x${it.tableSubscript ?? 1}^2 + b*x${it.tableSubscript ?? 1} + c`)}
-                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #c4b5fd", background: "#f5f3ff", color: "#6d28d9", fontWeight: 700, cursor: "pointer" }}
+                              style={{ padding: "2px 7px", fontSize: 11, borderRadius: 4, border: "1px solid #c4b5fd", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#6d28d9", fontWeight: 700, cursor: "pointer" }}
                             >
                               ~ Hồi quy bậc 2
                             </button>
                           </div>
                         </div>) : (<>
                           <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                            <input
+                            <input aria-label="Nhập nội dung"
                               ref={(el) => { inputRefs.current[it.id] = el; }}
                               value={it.raw}
                               onFocus={() => setActiveId(it.id)}
@@ -376,7 +376,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                   : idx === 0 ? "Nhập hàm, PT ẩn, BPT hoặc phép tính..."
                                     : "" }
                               style={{ flex: 1, border: "none", outline: "none", background: "transparent", fontSize: 13.5, fontWeight: 600,
-                                fontFamily: it.itemKind === "note" ? "inherit" : "ui-monospace, SFMono-Regular, Menlo, monospace", color: "#0f172a",
+                                fontFamily: it.itemKind === "note" ? "inherit" : "ui-monospace, SFMono-Regular, Menlo, monospace", color: "var(--v6-text-primary, rgb(15, 23, 42))",
                                 minWidth: 0, }}
                             />
                             {(ev?.kind === "explicit_y" || ev?.kind === "func_def") ? (<button
@@ -400,7 +400,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                   inputRefs.current[it.id]?.focus();
                                 }
                               }}
-                              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, borderRadius: 5, border: "1px solid #e2e8f0", background: "#f8fafc", color: "#475569", cursor: "pointer", padding: 0, flexShrink: 0 }}
+                              style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 44, borderRadius: 5, border: "1px solid #e2e8f0", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", color: "#475569", cursor: "pointer", padding: 0, flexShrink: 0 }}
                             >
                               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                                 <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -409,7 +409,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                           </div>
                           { }
                           {ev?.kind === "numeric" && typeof ev.numericValue === "number" ? (
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6 }}>
                               {ev.fractionText && ev.fractionText.includes("/") ? (<button
                                   type="button"
                                   title="Chuyển đổi Số thập phân ↔ Phân số tối giản (Dùng điền đáp án SAT)"
@@ -421,25 +421,25 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                   a/b
                                 </button>) : (<span />)}
                               <div
-                                style={{ padding: "2px 8px", borderRadius: 5, background: "#f1f5f9", border: "1px solid #e2e8f0",
-                                  fontFamily: "ui-monospace, monospace", fontWeight: 800, fontSize: 13, color: "#0f172a", }}
+                                style={{ padding: "2px 8px", borderRadius: 5, background: "var(--v6-bg-muted, rgb(241, 245, 249))", border: "1px solid #e2e8f0",
+                                  fontFamily: "ui-monospace, monospace", fontWeight: 800, fontSize: 13, color: "var(--v6-text-primary, rgb(15, 23, 42))", }}
                               >
                                 = {it.showFraction && ev.fractionText ? ev.fractionText : fmtSatNumber(ev.numericValue, 6)}
                               </div>
                             </div>) : null}
                           { }
                           {ev?.kind === "regression" && ev.regression ? (<div
-                              style={{ padding: "6px 8px", borderRadius: 6, background: "#f8fafc", border: "1px solid #cbd5e1", fontSize: 11.5,
+                              style={{ padding: "6px 8px", borderRadius: 6, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", fontSize: 11.5,
                                 fontFamily: "ui-monospace, monospace", display: "grid", gap: 2, }}
                             >
-                              <div style={{ display: "flex", justifyContent: "space-between", color: "#475569", fontWeight: 700 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, color: "#475569", fontWeight: 700 }}>
                                 <span>THỐNG KÊ HỒI QUY</span>
                                 <span>
                                   R² = {fmtSatNumber(ev.regression.rSquared, 4)}
                                   {typeof ev.regression.r === "number" ? ` · r = ${fmtSatNumber(ev.regression.r, 4)}` : ""}
                                 </span>
                               </div>
-                              <div style={{ color: "#0f172a", fontWeight: 800 }}>
+                              <div style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 800 }}>
                                 {Object.entries(ev.regression.params) .map(([k, v]) => `${k} = ${fmtSatNumber(v, 5)}`) .join("   |   ")}
                               </div>
                             </div>) : null}
@@ -459,18 +459,18 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                 type="button"
                                 title="Chạy / Dừng biến thiên tham số"
                                 onClick={() => setPlayingSliderId((p) => (p === it.id ? null : it.id))}
-                                style={{ width: 22, height: 22, borderRadius: 999, border: "1px solid #cbd5e1",
+                                style={{ width: 22, height: 44, borderRadius: 999, border: "1px solid #cbd5e1",
                                   background: playingSliderId === it.id ? "#dbeafe" : "#ffffff", fontSize: 10, cursor: "pointer", padding: 0, }}
                               >
                                 {playingSliderId === it.id ? "❚❚" : "▶"}
                               </button>
-                              <input
+                              <input aria-label="Nhập nội dung"
                                 value={it.sliderMin ?? -10}
                                 onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) {
                                     setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, sliderMin: v } : x))); } }}
                                 style={{ width: 32, fontSize: 10.5, textAlign: "center", border: "1px solid #e2e8f0", borderRadius: 4 }}
                               />
-                              <input
+                              <input aria-label="Nhập nội dung"
                                 type="range"
                                 min={it.sliderMin ?? -10}
                                 max={it.sliderMax ?? 10}
@@ -480,7 +480,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                                     prev.map((x) => (x.id === it.id ? { ...x, raw: `${ev.sliderVar} = ${e.target.value}` } : x)),) }
                                 style={{ flex: 1 }}
                               />
-                              <input
+                              <input aria-label="Nhập nội dung"
                                 value={it.sliderMax ?? 10}
                                 onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) {
                                     setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, sliderMax: v } : x))); } }}
@@ -489,9 +489,9 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                             </div>) : null}
                           { }
                           {it.showTable && ev?.fnX ? (
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 3, background: "#f8fafc", padding: 4, borderRadius: 5, fontSize: 11, textAlign: "center" }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 3, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", padding: 4, borderRadius: 5, fontSize: 11, textAlign: "center" }}>
                               {[-2, -1, 0, 1, 2].map((xv) => { const yv = ev.fnX!(xv); return (
-                                  <div key={xv} style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 4, padding: "2px 0" }}>
+                                  <div key={xv} style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #e2e8f0", borderRadius: 4, padding: "2px 0" }}>
                                     <div style={{ color: "#64748b", fontWeight: 700 }}>x={xv}</div>
                                     <div style={{ color: it.color, fontWeight: 800 }}>{Number.isFinite(yv) ? fmtSatNumber(yv, 3) : "—"}</div>
                                   </div>); })}
@@ -503,7 +503,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   </div>); })}
               { }
               {missingSliders.length > 0 ? (<div
-                  style={{ padding: "7px 10px", background: "#f8fafc", borderBottom: "1px solid #cbd5e1", display: "flex", flexWrap: "wrap",
+                  style={{ padding: "7px 10px", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", borderBottom: "1px solid #cbd5e1", display: "flex", flexWrap: "wrap",
                     alignItems: "center", gap: 5, fontSize: 11.5, }}
                 >
                   <span style={{ color: "#475569", fontWeight: 700 }}>Thêm thanh trượt:</span>
@@ -511,7 +511,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                       key={v}
                       type="button"
                       onClick={() => addExpressionItem(`${v} = 1`)}
-                      style={{ padding: "2px 8px", borderRadius: 4, border: "1px solid #93c5fd", background: "#eff6ff", color: "#1d4ed8", fontWeight: 800, fontSize: 11.5, cursor: "pointer" }}
+                      style={{ padding: "2px 8px", borderRadius: 4, border: "1px solid #93c5fd", background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", color: "#1d4ed8", fontWeight: 800, fontSize: 11.5, cursor: "pointer" }}
                     >
                       {v}
                     </button>))}
@@ -526,12 +526,12 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                     </button>) : null}
                 </div>) : null}
               { }
-              <div
+              <div role="button" tabIndex={0}
                 onClick={() => addExpressionItem("")}
                 style={{ height: 40, display: "flex", alignItems: "center", borderBottom: "1px solid #f1f5f9", cursor: "text", color: "#94a3b8", fontSize: 12,
                 }}
               >
-                <div style={{ width: 36, height: "100%", background: "#f8fafc", borderRight: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10.5, fontWeight: 700 }}>
+                <div style={{ width: 36, height: "100%", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", borderRight: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10.5, fontWeight: 700 }}>
                   {items.length + 1}
                 </div>
                 <span style={{ paddingLeft: 10 }}>Bấm để thêm dòng mới...</span>
@@ -542,12 +542,12 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
             title="Mở lại danh sách biểu thức"
             onClick={() => setSidebarOpen(true)}
             style={{ position: "absolute", top: 10, left: 10, zIndex: 12, padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1",
-              background: "#ffffff", boxShadow: "0 2px 8px rgba(15,23,42,0.12)", fontWeight: 800, cursor: "pointer", }}
+              background: "var(--v6-bg-surface, rgb(255, 255, 255))", boxShadow: "0 2px 8px rgba(15,23,42,0.12)", fontWeight: 800, cursor: "pointer", }}
           >
             » Biểu thức
           </button>)}
         { }
-        <div style={{ flex: 1, position: "relative", minWidth: 220, background: "#ffffff" }}>
+        <div style={{ flex: 1, position: "relative", minWidth: 220, background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}>
           <canvas
             ref={canvasRef}
             onPointerDown={handleCanvasPointerDown}
@@ -563,20 +563,20 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
               type="button"
               title="Cài đặt Hệ trục & Đơn vị góc Radians / Degrees"
               onClick={() => setWrenchOpen((v) => !v)}
-              style={{ width: 34, height: 34, borderRadius: 6, border: "1px solid #cbd5e1", background: wrenchOpen ? "#e2e8f0" : "#ffffff",
+              style={{ width: 34, height: 44, borderRadius: 6, border: "1px solid #cbd5e1", background: wrenchOpen ? "#e2e8f0" : "#ffffff",
                 boxShadow: "0 2px 6px rgba(15,23,42,0.1)", fontWeight: 800, fontSize: 15, cursor: "pointer", }}
             >
               ⚙
             </button>
             <div
-              style={{ display: "flex", flexDirection: "column", borderRadius: 6, border: "1px solid #cbd5e1", background: "#ffffff",
+              style={{ display: "flex", flexDirection: "column", borderRadius: 6, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))",
                 boxShadow: "0 2px 6px rgba(15,23,42,0.1)", overflow: "hidden", }}
             >
               <button
                 type="button"
                 aria-label="Phóng to"
                 onClick={() => setView((p) => ({ ...p, scale: Math.max(0.2, p.scale * 0.75) }))}
-                style={{ width: 34, height: 32, border: "none", borderBottom: "1px solid #e2e8f0", background: "#fff", fontWeight: 800, fontSize: 17, cursor: "pointer" }}
+                style={{ width: 34, height: 32, border: "none", borderBottom: "1px solid #e2e8f0", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 800, fontSize: 17, cursor: "pointer" }}
               >
                 +
               </button>
@@ -584,7 +584,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                 type="button"
                 aria-label="Thu nhỏ"
                 onClick={() => setView((p) => ({ ...p, scale: Math.min(1000, p.scale * 1.33) }))}
-                style={{ width: 34, height: 32, border: "none", borderBottom: "1px solid #e2e8f0", background: "#fff", fontWeight: 800, fontSize: 17, cursor: "pointer" }}
+                style={{ width: 34, height: 32, border: "none", borderBottom: "1px solid #e2e8f0", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 800, fontSize: 17, cursor: "pointer" }}
               >
                 −
               </button>
@@ -592,7 +592,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                 type="button"
                 title="Khung nhìn chuẩn [-10, 10]"
                 onClick={() => setView({ cx: 0, cy: 0, scale: 10 })}
-                style={{ width: 34, height: 32, border: "none", background: "#fff", fontWeight: 800, fontSize: 14, cursor: "pointer" }}
+                style={{ width: 34, height: 32, border: "none", background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontWeight: 800, fontSize: 14, cursor: "pointer" }}
               >
                 ⌂
               </button>
@@ -600,10 +600,10 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
           </div>
           { }
           {wrenchOpen ? (<div
-              style={{ position: "absolute", top: 10, right: 52, width: 235, background: "#ffffff", border: "1px solid #94a3b8", borderRadius: 8,
+              style={{ position: "absolute", top: 10, right: 52, width: 235, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #94a3b8", borderRadius: 8,
                 boxShadow: "0 12px 28px rgba(15,23,42,0.18)", padding: 10, zIndex: 25, fontSize: 12, display: "grid", gap: 8, }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, color: "#0f172a" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, fontWeight: 800, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                 <span>Cài đặt Đồ thị</span>
                 <button type="button" onClick={() => setWrenchOpen(false)} style={{ border: "none", background: "transparent", cursor: "pointer", fontWeight: 800 }}>
                   ✕
@@ -655,7 +655,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
             </button>
             <div
               style={{ padding: "3px 8px", borderRadius: 6, background: "rgba(255,255,255,0.92)", border: "1px solid #cbd5e1", fontSize: 11, fontWeight: 700,
-                color: "#334155", }}
+                color: "var(--v6-text-secondary, rgb(51, 65, 85))", }}
             >
               {degMode ? "DEG" : "RAD"} ·{" "}
               {hoverMath ? `(${fmtSatNumber(hoverMath.x, 2)}, ${fmtSatNumber(hoverMath.y, 2)})`
@@ -669,10 +669,10 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
           style={{ background: "#e2e8f0", borderTop: "1px solid #94a3b8", padding: "8px 10px", position: "relative", }}
         >
           {funcsOpen ? (<div
-              style={{ position: "absolute", bottom: "100%", right: 12, marginBottom: 6, width: 340, maxWidth: "calc(100% - 24px)", background: "#ffffff",
+              style={{ position: "absolute", bottom: "100%", right: 12, marginBottom: 6, width: 340, maxWidth: "calc(100% - 24px)", background: "var(--v6-bg-surface, rgb(255, 255, 255))",
                 border: "1px solid #94a3b8", borderRadius: 8, boxShadow: "0 12px 30px rgba(15,23,42,0.22)", zIndex: 40, overflow: "hidden", }}
             >
-              <div style={{ display: "flex", borderBottom: "1px solid #cbd5e1", background: "#f1f5f9" }}>
+              <div style={{ display: "flex", borderBottom: "1px solid #cbd5e1", background: "var(--v6-bg-muted, rgb(241, 245, 249))" }}>
                 {Object.keys(KEYPAD_FUNCTIONS).map((tab) => (<button
                     key={tab}
                     type="button"
@@ -690,7 +690,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                     type="button"
                     title={fn.hint}
                     onClick={() => { insertTokenAtActive(fn.insert); setFuncsOpen(false); }}
-                    style={{ padding: "6px 4px", borderRadius: 5, border: "1px solid #cbd5e1", background: "#f8fafc", fontFamily: "ui-monospace, monospace",
+                    style={{ padding: "6px 4px", borderRadius: 5, border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", fontFamily: "ui-monospace, monospace",
                       fontWeight: 700, fontSize: 12, cursor: "pointer", }}
                   >
                     {fn.label}
@@ -707,7 +707,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   key={k.lbl}
                   type="button"
                   onClick={() => insertTokenAtActive(k.ins)}
-                  style={{ height: 32, borderRadius: 5, border: "1px solid #cbd5e1", background: "#f8fafc", fontWeight: 700, fontSize: 13, cursor: "pointer", }}
+                  style={{ height: 44, borderRadius: 5, border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", fontWeight: 700, fontSize: 13, cursor: "pointer", }}
                 >
                   {k.lbl}
                 </button>))}
@@ -725,7 +725,7 @@ export function SatZeroCostGraphingCalc({ seedExpressions, }: { seedExpressions?
                   type="button"
                   onClick={() => { if (k.ins === "__FUNCS__") setFuncsOpen((v) => !v); else if (k.ins === "__DEG__") setDegMode((v) => !v);
                     else if (k.ins === "__ENTER__") addExpressionItem(""); else insertTokenAtActive(k.ins); }}
-                  style={{ height: 32, borderRadius: 5, border: "1px solid #cbd5e1", background: k.bg, color: k.fg ?? "#0f172a", fontWeight: 800,
+                  style={{ height: 44, borderRadius: 5, border: "1px solid #cbd5e1", background: k.bg, color: k.fg ?? "#0f172a", fontWeight: 800,
                     fontSize: k.lbl.length > 3 ? 10.5 : 13, cursor: "pointer", }}
                 >
                   {k.lbl}

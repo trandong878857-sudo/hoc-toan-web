@@ -1,3 +1,4 @@
+import { pauseAllActiveWebMediaV606, setWebMediaOverlayLockV606 } from "./mediaPlaybackMutexV606";
 import { fetchWithTimeoutV605 } from "./runtimeSafetyV605";
 import { useEffect, useMemo, useRef, useState } from "react"; import { MathText } from "./MathText"; import { toast } from "./Toast";
 function getOrCreateV5GuestKey(): string { try { const existing = window.localStorage.getItem("ht-v5-guest-key");
@@ -7,7 +8,8 @@ function getOrCreateV5GuestKey(): string { try { const existing = window.localSt
 export async function callClassroomV5Api(subPath: string, opts?: { method?: "GET" | "POST";
     query?: Record<string, string | number | boolean | null | undefined>; body?: Record<string, any>; accessCode?: string; sessionToken?: string; },
 ): Promise<any> { const method = opts?.method ?? (opts?.body ? "POST" : "GET"); const guestKey = getOrCreateV5GuestKey();
-  const url = new URL(`/api/classroom-v5/${subPath.replace(/^\/+/, "")}`, window.location.origin); if (method === "GET") { const q: Record<string, any> = {
+  const safeOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "https://hocgihocdi.online";
+  const url = new URL(`/api/classroom-v5/${subPath.replace(/^\/+/, "")}`, safeOrigin); if (method === "GET") { const q: Record<string, any> = {
       guestKey, ...(opts?.accessCode ? { accessCode: opts.accessCode } : {}), ...(opts?.query ?? {}), }; for (const [k, v] of Object.entries(q)) {
       if (v !== undefined && v !== null && String(v) !== "") { url.searchParams.set(k, String(v)); } } }
   const headers: Record<string, string> = { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest", "x-hghd-client": "web-v5", };
@@ -36,7 +38,12 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
           email: syncEmail.trim() || undefined, }, }); setAttempt(res);
       setAnswers(res?.draftAnswers && typeof res.draftAnswers === "object" ? res.draftAnswers : {});
       setRemainingSec(Number(res?.durationMinutes ?? (mode === "mini6" ? 9 : 22)) * 60); } catch (err: any) {
-      toast.fromError(err, "Không khởi tạo được Bài Test Chẩn Đoán Đầu Khóa"); } finally { setLoading(false); } }; useEffect(() => { if (open && courseId > 0) {
+      toast.fromError(err, "Không khởi tạo được Bài Test Chẩn Đoán Đầu Khóa"); } finally { setLoading(false); } }; useEffect(() => {
+    setWebMediaOverlayLockV606(`web-diag-${courseId}`, Boolean(open));
+    if (open) pauseAllActiveWebMediaV606(null);
+    return () => setWebMediaOverlayLockV606(`web-diag-${courseId}`, false);
+  }, [open, courseId]);
+  useEffect(() => { if (open && courseId > 0) {
       void loadDiagnostic(false); }
     return () => { if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current); }; }, [open, courseId, mode]); useEffect(() => {
     if (!open || !attempt || resultData) return; const iv = window.setInterval(() => { setRemainingSec((prev) => (prev > 0 ? prev - 1 : 0)); }, 1000);
@@ -57,11 +64,12 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
       role="dialog"
       aria-modal="true"
       aria-label="Bài Test Chẩn Đoán Đầu Khóa V5.0"
+      data-hghd-block-media="true"
       style={{ position: "fixed", inset: 0, zIndex: 9600, background: "rgba(15, 23, 42, 0.72)", display: "flex", alignItems: "center", justifyContent: "center",
         padding: "12px", overflowY: "auto", }}
     >
       <div
-        style={{ width: "min(900px, 100%)", maxHeight: "92dvh", background: "#ffffff", borderRadius: 18, border: "1.5px solid #cbd5e1",
+        style={{ width: "min(900px, 100%)", maxHeight: "92dvh", background: "var(--v6-bg-surface, rgb(255, 255, 255))", borderRadius: 18, border: "1.5px solid #cbd5e1",
           boxShadow: "0 24px 60px rgba(15, 23, 42, 0.28)", display: "flex", flexDirection: "column", overflow: "hidden", }}
       >
         { }
@@ -97,7 +105,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
         </div>
         { }
         <div style={{ padding: "16px 18px", overflowY: "auto", flex: 1, display: "grid", gap: 14 }}>
-          {loading ? (<div style={{ padding: 28, textAlign: "center", color: "#334155", fontWeight: 700 }}>
+          {loading ? (<div style={{ padding: 28, textAlign: "center", color: "var(--v6-text-secondary, rgb(51, 65, 85))", fontWeight: 700 }}>
               Đang rút đề chẩn đoán bao phủ đều tất cả chủ đề của khóa học…
             </div>) : resultData ? (<div style={{ display: "grid", gap: 16 }}>
               { }
@@ -112,7 +120,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                   <div style={{ fontSize: 28, fontWeight: 900, color: "#064e3b", marginTop: 2 }}>
                     {resultData.baselineScore10} / 10 điểm
                   </div>
-                  <div style={{ fontSize: 13, color: "#334155", marginTop: 4 }}>
+                  <div style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))", marginTop: 4 }}>
                     Mục tiêu chặng kế tiếp:{" "}
                     <b style={{ color: "#0f766e" }}>
                       {Math.min(10, Number((Number(resultData.baselineScore10 || 4.5) + 1.5).toFixed(1)))}đ (+1,5đ)
@@ -147,7 +155,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
               </div>
               { }
               <div style={{ display: "grid", gap: 8 }}>
-                <strong style={{ fontSize: 14, color: "#0f172a" }}>
+                <strong style={{ fontSize: 14, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                   🗺️ Phác Đồ Củng Cố Kiến Thức &amp; Chỉ Định Video · Bài Tập · Đề Cho Từng Chủ Đề
                 </strong>
                 <div style={{ display: "grid", gap: 8 }}>
@@ -165,9 +173,9 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                                 : tp.band === "green" ? `🟢 Đã vững (${tp.baselinePct}%)`
                                   : `🟡 Cần rèn bẫy (${tp.baselinePct}%)`}
                             </span>
-                            <b style={{ fontSize: 13.5, color: "#0f172a" }}>{tp.topicTitle}</b>
+                            <b style={{ fontSize: 13.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{tp.topicTitle}</b>
                           </div>
-                          <div style={{ fontSize: 12.5, color: "#334155" }}>
+                          <div style={{ fontSize: 12.5, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                             🎬 <b>Chỉ định Video:</b> {tp.videoActionLabel || "Xem phân cảnh trọng tâm"} · ✍️{" "}
                             <b>Bài tập:</b> Mức {tp.recommendedLevel ?? 2} + Đổi số 1–1
                           </div>
@@ -210,7 +218,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                           </span>
                         </div>
                         <MathText>{qr.promptTex}</MathText>
-                        {qr.explanationTex ? (<div style={{ padding: 8, borderRadius: 8, background: "#ffffff", fontSize: 12.5 }}>
+                        {qr.explanationTex ? (<div style={{ padding: 8, borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", fontSize: 12.5 }}>
                             <b>Lời giải: </b>
                             <MathText>{qr.explanationTex}</MathText>
                           </div>) : null}
@@ -220,13 +228,13 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
             </div>) : (<>
               { }
               <div
-                style={{ padding: "10px 13px", borderRadius: 12, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex", flexWrap: "wrap",
+                style={{ padding: "10px 13px", borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", display: "flex", flexWrap: "wrap",
                   alignItems: "center", justifyContent: "space-between", gap: 10, fontSize: 12.5, }}
               >
-                <span style={{ color: "#334155" }}>
+                <span style={{ color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                   💡 Hệ thống <b>tự lưu nháp từng câu</b>. Kết quả sẽ dùng để mở đúng phân cảnh Video, mức Bài tập &amp; Đề vừa sức nhất với em.
                 </span>
-                {(!sessionToken && !accessCode) || mode === "mini6" ? (<input
+                {(!sessionToken && !accessCode) || mode === "mini6" ? (<input aria-label="Nhập Email để lưu đồng bộ kết quả App ↔ Web"
                     type="email"
                     value={syncEmail}
                     onChange={(e) => { setSyncEmail(e.target.value); scheduleDraftSave(answers, e.target.value); }}
@@ -238,11 +246,11 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
               <div style={{ display: "grid", gap: 12 }}>
                 {questions.map((q: any, idx: number) => { const curAns = answers[q.uid]; return (<article
                       key={q.uid}
-                      style={{ padding: 14, borderRadius: 14, border: "1px solid #cbd5e1", background: "#ffffff", display: "grid", gap: 10, }}
+                      style={{ padding: 14, borderRadius: 14, border: "1px solid #cbd5e1", background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 10, }}
                     >
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                         <span
-                          style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 9px", borderRadius: 999, background: "#ecfdf5", color: "#065f46", }}
+                          style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 9px", borderRadius: 999, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", color: "#065f46", }}
                         >
                           Câu {idx + 1}/{questions.length} · {q.topicTitle}
                         </span>
@@ -252,7 +260,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                               : "Trắc nghiệm 4 phương án"}
                         </small>
                       </div>
-                      <div style={{ fontSize: 14, lineHeight: 1.55, color: "#0f172a" }}>
+                      <div style={{ fontSize: 14, lineHeight: 1.55, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                         <MathText>{q.promptTex}</MathText>
                       </div>
                       {q.questionType === "multiple_choice" ? (
@@ -263,7 +271,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                                 type="button"
                                 onClick={() => updateAnswer(q.uid, letter)}
                                 style={{ textAlign: "left", padding: "9px 12px", borderRadius: 10, border: picked ? "2px solid #0b6b4f" : "1px solid #cbd5e1",
-                                  background: picked ? "#ecfdf5" : "#f8fafc", color: "#0f172a", cursor: "pointer", fontSize: 13.5, }}
+                                  background: picked ? "#ecfdf5" : "#f8fafc", color: "var(--v6-text-primary, rgb(15, 23, 42))", cursor: "pointer", fontSize: 13.5, }}
                               >
                                 <b style={{ color: "#0b6b4f", marginRight: 6 }}>{letter}.</b>
                                 <MathText>{opt}</MathText>
@@ -272,7 +280,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                           {(q.options ?? []).slice(0, 4).map((stmt: string, sIdx: number) => { const arr: Array<boolean | null> = Array.isArray(curAns) ? curAns
                               : [null, null, null, null]; const val = arr[sIdx]; const letter = String.fromCharCode(97 + sIdx); return (<div
                                 key={sIdx}
-                                style={{ padding: "8px 10px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex",
+                                style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", display: "flex",
                                   flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, }}
                               >
                                 <div style={{ flex: "1 1 240px", fontSize: 13.5 }}>
@@ -295,7 +303,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
                                 </div>
                               </div>); })}
                         </div>) : (<div>
-                          <input
+                          <input aria-label="Nhập đáp số (VD: 12,5 hoặc -0,375)"
                             type="text"
                             inputMode="decimal"
                             autoComplete="off"
@@ -311,7 +319,7 @@ export function CourseDiagnosticModalV5({ open, courseId, courseTitle, mode = "f
         </div>
         { }
         {!loading && !resultData && questions.length > 0 ? (<div
-            style={{ padding: "12px 18px", borderTop: "1px solid #e2e8f0", background: "#f8fafc", display: "flex", flexWrap: "wrap", alignItems: "center",
+            style={{ padding: "12px 18px", borderTop: "1px solid #e2e8f0", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", display: "flex", flexWrap: "wrap", alignItems: "center",
               justifyContent: "space-between", gap: 10, }}
           >
             <span style={{ fontSize: 12.5, color: "#475569", fontWeight: 700 }}>
@@ -399,7 +407,7 @@ export function AdaptiveCourseGrowthBannerV5({ courseId, courseTitle: _courseTit
           {!hasDiag ? (<button
               type="button"
               onClick={() => onOpenDiagnostic(isFreeTrial ? "mini6" : "full")}
-              style={{ padding: "3px 9px", borderRadius: 8, background: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d", fontSize: 11.5,
+              style={{ padding: "3px 9px", borderRadius: 8, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", border: "1px solid #fcd34d", fontSize: 11.5,
                 fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap", }}
             >
               🎯 Test đầu khóa
@@ -407,7 +415,7 @@ export function AdaptiveCourseGrowthBannerV5({ courseId, courseTitle: _courseTit
         </div>
       </div>
       {leave?.isPaused ? (<div
-          style={{ padding: "8px 12px", borderRadius: 10, background: "#eff6ff", border: "1px solid #93c5fd", display: "flex", flexWrap: "wrap",
+          style={{ padding: "8px 12px", borderRadius: 10, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #93c5fd", display: "flex", flexWrap: "wrap",
             justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5, }}
         >
           <span style={{ color: "#1e3a8a", fontWeight: 700 }}>
@@ -433,7 +441,7 @@ export function AdaptiveCourseGrowthBannerV5({ courseId, courseTitle: _courseTit
                 📈 Đầu khóa: {v5Data.baselineScore10}đ ➔ Hiện tại: {v5Data.currentScore10}đ (
                 {v5Data.deltaScore10 >= 0 ? `+${v5Data.deltaScore10}` : v5Data.deltaScore10}đ)
               </span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>
                 🔴 {v5Data.redCount} Đỏ · 🟡 {v5Data.amberCount} Vàng · 🟢 {v5Data.greenCount} Xanh
               </span>
             </div>
@@ -500,13 +508,13 @@ export function AdaptiveCourseGrowthBannerV5({ courseId, courseTitle: _courseTit
           {null}
         </>)}
       {leaveModalOpen ? (<div
-          style={{ padding: 12, borderRadius: 10, background: "#ffffff", border: "1.5px solid #93c5fd", display: "grid", gap: 8, fontSize: 12.5, }}
+          style={{ padding: 12, borderRadius: 10, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #93c5fd", display: "grid", gap: 8, fontSize: 12.5, }}
         >
           <strong style={{ color: "#1e3a8a" }}>
             ⏸ Bảo lưu gói học tạm thời (Tự động cộng bù ngày vào hạn sử dụng — Tối đa 1 lần/khóa)
           </strong>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={leaveDays}
               onChange={(e) => setLeaveDays(Number(e.target.value))}
               style={{ padding: "6px 10px", borderRadius: 8, fontWeight: 700 }}
@@ -515,7 +523,7 @@ export function AdaptiveCourseGrowthBannerV5({ courseId, courseTitle: _courseTit
               <option value={21}>Bảo lưu 21 ngày</option>
               <option value={30}>Bảo lưu 30 ngày</option>
             </select>
-            <input
+            <input aria-label="Lý do bảo lưu (VD: Ôn thi học kỳ các môn trên lớp)"
               value={leaveReason}
               onChange={(e) => setLeaveReason(e.target.value)}
               placeholder="Lý do bảo lưu (VD: Ôn thi học kỳ các môn trên lớp)"
@@ -558,14 +566,14 @@ export function TodayTop3AdaptiveRadarV5({ accessCode, sessionToken, onOpenCours
       <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
         {tasks.map((t, idx) => (<div
             key={t.id ?? idx}
-            style={{ padding: "11px 13px", borderRadius: 12, background: "#ffffff", border: "1px solid #bbf7d0", display: "flex", flexWrap: "wrap",
+            style={{ padding: "11px 13px", borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #bbf7d0", display: "flex", flexWrap: "wrap",
               alignItems: "center", justifyContent: "space-between", gap: 10, }}
           >
             <div style={{ flex: "1 1 250px", display: "grid", gap: 3 }}>
               <div style={{ fontSize: 11.5, fontWeight: 800, color: "#047857" }}>
                 ƯU TIÊN #{idx + 1} · {t.courseTitle || "Khóa đang học"} · ~{t.estimatedMinutes ?? 15} phút
               </div>
-              <strong style={{ fontSize: 14, color: "#0f172a" }}>{t.title}</strong>
+              <strong style={{ fontSize: 14, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{t.title}</strong>
               <span style={{ fontSize: 12.5, color: "#475569" }}>{t.subtitle}</span>
             </div>
             <button
@@ -608,11 +616,11 @@ export function UnifiedMistakeNotebookV5({ accessCode, sessionToken, }: { access
         </span>
       </button>
       {expanded ? (<div style={{ display: "grid", gap: 10, marginTop: 12 }}>
-          {items.length === 0 ? (<div style={{ padding: 12, borderRadius: 10, background: "#f0fdf4", color: "#065f46", fontSize: 13 }}>
+          {items.length === 0 ? (<div style={{ padding: 12, borderRadius: 10, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", color: "#065f46", fontSize: 13 }}>
               ✓ Sổ Phục Thù đang sạch bóng 0 lỗi tồn đọng! Khi em làm sai câu nào ở Test Đầu Khóa hoặc Phòng học, hệ thống sẽ tự lưu vào đây để em ôn lại trước ngày thi.
             </div>) : (items.map((m) => (<article
                 key={m.id}
-                style={{ padding: 12, borderRadius: 12, background: "#ffffff", border: "1px solid #fecaca", display: "grid", gap: 8, fontSize: 13, }}
+                style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #fecaca", display: "grid", gap: 8, fontSize: 13, }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                   <span style={{ fontWeight: 800, color: "#991b1b" }}>
@@ -629,7 +637,7 @@ export function UnifiedMistakeNotebookV5({ accessCode, sessionToken, }: { access
                     {resolvingId === m.id ? "Đang lưu…" : "✓ Đã hiểu & Phục thù xong"}
                   </button>
                 </div>
-                <div style={{ color: "#0f172a" }}>
+                <div style={{ color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                   <MathText>{m.promptTex}</MathText>
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: 12.5 }}>
@@ -640,7 +648,7 @@ export function UnifiedMistakeNotebookV5({ accessCode, sessionToken, }: { access
                     ✓ Đáp án chuẩn: <b>{m.correctAnswerTex}</b>
                   </span>
                 </div>
-                {m.explanationTex ? (<div style={{ padding: 8, borderRadius: 8, background: "#f8fafc", fontSize: 12.5 }}>
+                {m.explanationTex ? (<div style={{ padding: 8, borderRadius: 8, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", fontSize: 12.5 }}>
                     <b>Giải thích cặn kẽ: </b>
                     <MathText>{m.explanationTex}</MathText>
                   </div>) : null}

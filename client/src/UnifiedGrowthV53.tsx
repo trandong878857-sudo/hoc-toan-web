@@ -32,12 +32,12 @@ export function PublicBluebookGraphingCalcPageV53({ onNavigate }: { onNavigate: 
         </div>
       </div>
       <div style={S.rowWrap(8)}>
-        <span style={{ fontSize: 12.5, fontWeight: 800, color: "#334155" }}>Nạp nhanh mẫu bài SAT thực chiến:</span>
+        <span style={{ fontSize: 12.5, fontWeight: 800, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>Nạp nhanh mẫu bài SAT thực chiến:</span>
         {SAT_PRESETS_V53.map((p, idx) => (
           <button key={p.label} type="button" onClick={() => setPresetIdx(idx)} style={S.btn(idx === presetIdx ? "#dbeafe" : "#fff", idx === presetIdx ? "#1d4ed8" : "#334155", idx === presetIdx ? "1.5px solid #2563eb" : "1px solid #cbd5e1", "6px 12px", 999)}>{p.label}</button>
         ))}
       </div>
-      <div style={{ height: 620, borderRadius: 16, overflow: "hidden", border: "1.5px solid #cbd5e1", boxShadow: "0 12px 32px rgba(15,23,42,0.08)", background: "#fff" }}>
+      <div style={{ height: 620, borderRadius: 16, overflow: "hidden", border: "1.5px solid #cbd5e1", boxShadow: "0 12px 32px rgba(15,23,42,0.08)", background: "var(--v6-bg-surface, rgb(255, 255, 255))" }}>
         <SatZeroCostGraphingCalc key={`preset-${presetIdx}`} seedExpressions={activeSeeds} />
       </div>
     </div>); }
@@ -194,7 +194,7 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
     : sheet.unlocked ? "🔓 ĐÃ MỞ ĐÁP ÁN & CHO PHÉP QUÉT NỘP CHẤM ĐIỂM TRÊN WEB"
     : sheet.lockMode === "LOCKED" ? "🔒 KHÓA CỨNG GIỜ KIỂM TRA (0 LỘ ĐÁP ÁN)" : "⏱️ HẸN GIỜ MỞ THEO SERVER"; return (<div style={S.page(960)}>
       <section style={{ ...S.hero("linear-gradient(135deg, #0f172a, #1e293b)"), flexDirection: "column", alignItems: "stretch" }}>
-        <div style={{ ...S.rowWrap(8), justifyContent: "space-between" }}>
+        <div style={{ ...S.rowWrap(8), justifyContent: "space-between", flexWrap: "wrap" as const }}>
           <div style={{ fontSize: 12, fontWeight: 850, color: "#6ee7b7" }}>📄 LINK QR NỘP BÀI &amp; CHẤM ĐIỂM TRÊN WEB · {sheet.schoolName} · MÃ ĐỀ {sheet.versionCode}</div>
           <div style={S.rowWrap(8)}>
             <a href={`/api/v54/ministry-sheet/${encodeURIComponent(sheet.code)}`} target="_blank" rel="noreferrer" style={{ ...S.btn("#e11d48", "#fff", "none", "6px 12px", 8, 12), textDecoration: "none" }}>🖨️ In Phiếu Gốc Bộ GD&amp;ĐT 2 Mặt (Đã Gắn QR)</a>
@@ -209,7 +209,7 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
           <div style={{ fontSize: 15, fontWeight: 900, color: "#065f46" }}>🎒 Balo Đề Trên Lớp Đã Quét (Mở xem lại bất cứ lúc nào sau khi tắt máy)</div>
           <div style={{ display: "grid", gap: 8 }}>
             {(backpack.sheets || []).map((bp: any) => (
-              <div key={bp.code} style={{ background: "#fff", border: "1px solid #a7f3d0", borderRadius: 10, padding: "10px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div key={bp.code} style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #a7f3d0", borderRadius: 10, padding: "10px 12px", display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 13.5 }}>{bp.examTitle} (Mã {bp.examVersion4})</div>
                   <div style={{ fontSize: 12, color: "#475569" }}>{bp.teacherName} · {bp.isPermanent ? "Đã lưu vĩnh viễn" : "Ghim tạm 30 ngày trên máy"}</div>
@@ -219,12 +219,12 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
           </div>
         </section>)}
       {showTeacherPanel && teacherReport && (<section style={S.card("2px solid #1e3a8a")}>
-          <div style={{ ...S.rowWrap(10), justifyContent: "space-between" }}>
+          <div style={{ ...S.rowWrap(10), justifyContent: "space-between", flexWrap: "wrap" as const }}>
             <div style={{ fontSize: 16, fontWeight: 900, color: "#1e3a8a" }}>📊 Phễu Hậu Kiểm 4 Nấc Của Giáo Viên · Điểm TB: {teacherReport.averageScore}/10</div>
             <a href={`/api/v54/exam-qr/${encodeURIComponent(sheet.code)}/export.xlsx`} style={{ ...S.btn("#15803d"), textDecoration: "none" }}>📥 Tải Sổ Điểm Lớp (.xlsx Chuẩn Excel)</a>
           </div>
-          <div style={{ ...S.rowWrap(8), background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 11, padding: "10px 12px" }}>
-            <input value={teacherTokenInput} onChange={(e) => setTeacherTokenInput(e.target.value)} placeholder="Mã quản trị GV (TMT_...)" style={S.inp(200)} />
+          <div style={{ ...S.rowWrap(8), background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", borderRadius: 11, padding: "10px 12px" }}>
+            <input aria-label="Mã quản trị GV (TMT_...)" value={teacherTokenInput} onChange={(e) => setTeacherTokenInput(e.target.value)} placeholder="Mã quản trị GV (TMT_...)" style={S.inp(200)} />
             <button type="button" onClick={() => handleSwitchTeacherLockMode("LOCKED")} style={S.btn("#b45309", "#fff", "none", "7px 11px", 8, 12)}>🔒 Khóa kín giờ thi</button>
             <button type="button" onClick={() => handleSwitchTeacherLockMode("SUBMIT_TO_REVEAL")} style={S.btn("#0284c7", "#fff", "none", "7px 11px", 8, 12)}>⚡ Nộp xong chấm &amp; mở đáp án luôn</button>
             <button type="button" onClick={() => handleSwitchTeacherLockMode("OPEN")} style={S.btn("#15803d", "#fff", "none", "7px 11px", 8, 12)}>🔓 Mở công khai ngay</button>
@@ -265,50 +265,50 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
                 : `Đáp án & Video giải 1080p sẽ mở sau ${mins} phút ${String(secs).padStart(2, "0")} giây`}
             </div>
           </div>
-          <div style={{ ...S.rowWrap(10), padding: "12px 14px", borderRadius: 12, background: "#f8fafc", border: "1.5px dashed #0284c7", justifyContent: "space-between" }}>
+          <div style={{ ...S.rowWrap(10), padding: "12px 14px", borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1.5px dashed #0284c7", justifyContent: "space-between", flexWrap: "wrap" as const }}>
             <div style={{ flex: "1 1 280px" }}>
-              <div style={{ fontSize: 13.5, fontWeight: 900, color: "#0f172a" }}>📷 Quét ảnh Phiếu Tô Giấy Chuẩn Bộ GD&amp;ĐT ngay trên trình duyệt Web</div>
+              <div style={{ fontSize: 13.5, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>📷 Quét ảnh Phiếu Tô Giấy Chuẩn Bộ GD&amp;ĐT ngay trên trình duyệt Web</div>
               <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>{omrPreviewName ? `Đã nạp ảnh phiếu: ${omrPreviewName}${essayImageName ? ` · Kèm ảnh Tự luận: ${essayImageName}` : ""}` : "Không cần cài App — chụp tờ phiếu Bộ GD&ĐT đã tô chì để tự nắn 4 góc & điền SBD, Mã đề, các câu trắc nghiệm."}</div>
             </div>
             <div style={S.rowWrap(8)}>
               <label style={{ ...S.btn("#0284c7"), display: "inline-flex", alignItems: "center", gap: 6 }}>
                 {scanningOmr ? "⏳ Đang đọc ô tô..." : "📷 Chụp / Tải Ảnh Mặt 1 Trắc Nghiệm"}
-                <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => handleScanOmrPhotoOnWeb(e.target.files?.[0])} />
+                <input aria-label="Nhập nội dung" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => handleScanOmrPhotoOnWeb(e.target.files?.[0])} />
               </label>
               <label style={{ ...S.btn("#fff", "#1e293b", "1px solid #64748b"), display: "inline-flex", alignItems: "center", gap: 6 }}>
                 📎 Đính kèm Mặt 2 Tự luận
-                <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setEssayImageName(f.name); toast.success(`Đã đính kèm ảnh bài làm Tự luận: ${f.name}`); } }} />
+                <input aria-label="Nhập nội dung" type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setEssayImageName(f.name); toast.success(`Đã đính kèm ảnh bài làm Tự luận: ${f.name}`); } }} />
               </label>
             </div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-            <input value={studentName} onChange={(e) => setStudentName(e.target.value)} placeholder="4. Họ và tên thí sinh (*)" style={S.inp()} />
-            <input value={className} onChange={(e) => setClassName(e.target.value)} placeholder="3. Phòng thi / Lớp (VD: 12A1)" style={S.inp()} />
-            <input value={sbd8} onChange={(e) => setSbd8(e.target.value)} placeholder="7. Số báo danh (8 số)" maxLength={8} style={S.inp()} />
-            <input value={examVersion4} onChange={(e) => setExamVersion4(e.target.value)} placeholder="8. Mã đề thi (4 số)" maxLength={4} style={S.inp()} />
+            <input aria-label="4. Họ và tên thí sinh (*)" value={studentName} onChange={(e) => setStudentName(e.target.value)} placeholder="4. Họ và tên thí sinh (*)" style={S.inp()} />
+            <input aria-label="3. Phòng thi / Lớp (VD: 12A1)" value={className} onChange={(e) => setClassName(e.target.value)} placeholder="3. Phòng thi / Lớp (VD: 12A1)" style={S.inp()} />
+            <input aria-label="7. Số báo danh (8 số)" value={sbd8} onChange={(e) => setSbd8(e.target.value)} placeholder="7. Số báo danh (8 số)" maxLength={8} style={S.inp()} />
+            <input aria-label="8. Mã đề thi (4 số)" value={examVersion4} onChange={(e) => setExamVersion4(e.target.value)} placeholder="8. Mã đề thi (4 số)" maxLength={4} style={S.inp()} />
           </div>
           <div style={{ display: "grid", gap: 8 }}>
             {(sheet.items || []).map((it: any) => { const part = it.part || "I", qKey = String(it.index), curP2 = (part2Ans[qKey] || "____").padEnd(4, "_");
               return (
-                <div key={it.index} style={{ ...S.rowWrap(10), border: "1px solid #cbd5e1", background: "#f8fafc", borderRadius: 11, padding: "10px 14px", justifyContent: "space-between" }}>
+                <div key={it.index} style={{ ...S.rowWrap(10), border: "1px solid #cbd5e1", background: "var(--v6-bg-subtle, rgb(248, 250, 252))", borderRadius: 11, padding: "10px 14px", justifyContent: "space-between", flexWrap: "wrap" as const }}>
                   <div style={{ flex: "1 1 280px" }}>
-                    <div style={{ fontSize: 12, fontWeight: 800, color: "#0f172a" }}>Phần {part} · Câu {it.index} ({it.lesson})</div>
-                    <div style={{ fontSize: 13, color: "#334155", marginTop: 2 }}>{it.promptPreview}</div>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>Phần {part} · Câu {it.index} ({it.lesson})</div>
+                    <div style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))", marginTop: 2 }}>{it.promptPreview}</div>
                   </div>
                   {part === "I" ? (<div style={{ display: "flex", gap: 6 }}>
                       {["A", "B", "C", "D"].map((opt) => { const on = part1Ans[qKey] === opt;
-                        return <button key={opt} type="button" onClick={() => setPart1Ans((p) => ({ ...p, [qKey]: opt }))} style={{ width: 34, height: 34, borderRadius: "50%", border: on ? "2px solid #0f172a" : "1.5px solid #475569", background: on ? "#0f172a" : "#fff", color: on ? "#fff" : "#0f172a", fontWeight: 800, cursor: "pointer" }}>{opt}</button>;
+                        return <button key={opt} type="button" onClick={() => setPart1Ans((p) => ({ ...p, [qKey]: opt }))} style={{ width: 34, height: 44, borderRadius: "50%", border: on ? "2px solid #0f172a" : "1.5px solid #475569", background: on ? "#0f172a" : "#fff", color: on ? "#fff" : "#0f172a", fontWeight: 800, cursor: "pointer" }}>{opt}</button>;
                       })}
                     </div>) : part === "II" ? (<div style={S.rowWrap(6)}>
                       {["a", "b", "c", "d"].map((lbl, sIdx) => (
-                        <div key={lbl} style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 8, padding: "3px 6px" }}>
+                        <div key={lbl} style={{ display: "inline-flex", alignItems: "center", gap: 3, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #cbd5e1", borderRadius: 8, padding: "3px 6px" }}>
                           <span style={{ fontSize: 11.5, fontWeight: 800 }}>{lbl})</span>
                           {(["Đ", "S"] as const).map((ds) => { const on = curP2[sIdx] === ds;
-                            return <button key={ds} type="button" onClick={() => togglePart2Sub(qKey, sIdx, ds)} style={{ width: 24, height: 24, borderRadius: "50%", border: on ? "1.5px solid #0f172a" : "1px solid #94a3b8", background: on ? "#0f172a" : "#fff", color: on ? "#fff" : "#334155", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>{ds}</button>;
+                            return <button key={ds} type="button" onClick={() => togglePart2Sub(qKey, sIdx, ds)} style={{ width: 24, height: 44, borderRadius: "50%", border: on ? "1.5px solid #0f172a" : "1px solid #94a3b8", background: on ? "#0f172a" : "#fff", color: on ? "#fff" : "#334155", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>{ds}</button>;
                           })}
                         </div>))}
                     </div>) : part === "III" ? (
-                    <input value={part3Ans[qKey] || ""} onChange={(e) => setPart3Ans((p) => ({ ...p, [qKey]: e.target.value }))} placeholder="Đáp số (VD: -1,5)" maxLength={4} style={{ ...S.inp(150), border: "1.5px solid #334155", fontWeight: 700 }} />
+                    <input aria-label="Đáp số (VD: -1,5)" value={part3Ans[qKey] || ""} onChange={(e) => setPart3Ans((p) => ({ ...p, [qKey]: e.target.value }))} placeholder="Đáp số (VD: -1,5)" maxLength={4} style={{ ...S.inp(150), border: "1.5px solid #334155", fontWeight: 700 }} />
                   ) : <span style={{ fontSize: 12, color: "#475569", fontWeight: 700 }}>Trình bày ở Mặt 2 Tự luận</span>}
                 </div>); })}
           </div>
@@ -317,8 +317,8 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
           </button>
         </section>)}
       {sheet.unlocked && (<section style={S.card("1.5px solid #86efac")}>
-          <div style={{ ...S.rowWrap(8), justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 900, color: "#0f172a" }}>✅ Đáp Án Chuẩn Từng Câu &amp; Video 1080p Chữa Chi Tiết</h2>
+          <div style={{ ...S.rowWrap(8), justifyContent: "space-between", flexWrap: "wrap" as const }}>
+            <h2 style={{ margin: 0, fontSize: 17.5, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>✅ Đáp Án Chuẩn Từng Câu &amp; Video 1080p Chữa Chi Tiết</h2>
             <div style={S.rowWrap(8)}>
               {!showSubmitCard && <button type="button" onClick={() => setShowSubmitCard(true)} style={S.btn("#f0f9ff", "#0369a1", "1px solid #0284c7")}>📷 Quét / Nộp thử bài trên Web để tự chấm điểm</button>}
               {!nativeSafe && <button type="button" onClick={() => onNavigate("/?tripwire=1")} style={S.btn("#fbbf24", "#0f172a")}>⚡ Mở Vé 7 Ngày 39.000đ · Xem trọn 20.000 Video</button>}
@@ -328,14 +328,14 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
             {(sheet.items || []).map((it: any) => { const qKey = String(it.index), sa = receipt?.studentAnswers;
               const picked = it.part === "II" ? sa?.part2?.[qKey] : it.part === "III" ? sa?.part3?.[qKey] : sa?.part1?.[qKey];
               const isWrong = Array.isArray(receipt?.wrongRootIndices) && receipt.wrongRootIndices.includes(it.index); return (
-                <div key={it.index} style={{ ...S.rowWrap(10), justifyContent: "space-between", border: picked ? (isWrong ? "1.5px solid #fca5a5" : "1.5px solid #86efac") : "1px solid #e2e8f0", background: picked ? (isWrong ? "#fff1f2" : "#f0fdf4") : "#fff", borderRadius: 13, padding: "12px 14px" }}>
+                <div key={it.index} style={{ ...S.rowWrap(10), justifyContent: "space-between", flexWrap: "wrap" as const, border: picked ? (isWrong ? "1.5px solid #fca5a5" : "1.5px solid #86efac") : "1px solid #e2e8f0", background: picked ? (isWrong ? "#fff1f2" : "#f0fdf4") : "#fff", borderRadius: 13, padding: "12px 14px" }}>
                   <div style={{ flex: "1 1 360px" }}>
                     <div style={{ ...S.rowWrap(6), fontSize: 12.5, fontWeight: 850, color: "#047857" }}>
                       <span>Phần {it.part || "I"} · Câu {it.index} · {it.lesson}</span>
                       <span style={{ background: "#dcfce7", color: "#166534", padding: "2px 8px", borderRadius: 6 }}>Đáp án chuẩn: {it.answerText}</span>
                       {picked && <span style={{ background: isWrong ? "#fee2e2" : "#dbeafe", color: isWrong ? "#991b1b" : "#1e40af", padding: "2px 8px", borderRadius: 6 }}>Em đã nộp: {String(picked)} {isWrong ? "✗ Cần xem Video chữa" : "✓ Đúng"}</span>}
                     </div>
-                    <div style={{ fontSize: 13.5, color: "#1e293b", marginTop: 4 }}>{it.promptPreview}</div>
+                    <div style={{ fontSize: 13.5, color: "var(--v6-text-primary, rgb(15, 23, 42))", marginTop: 4 }}>{it.promptPreview}</div>
                   </div>
                   {it.seoPath ? (
                     <button type="button" onClick={() => { fetchJsonV53(`/api/v54/exam-qr/${encodeURIComponent(code)}/telemetry`, { method: "POST", body: JSON.stringify({ deviceSessionId: getOrCreateDeviceSessionV54(), action: "watched_video", questionIndex: it.index }) }).catch(() => {}); onNavigate(it.seoPath); }} style={S.btn("#059669")}>🎬 Xem Video 1080p Miễn Phí &amp; Câu Đổi Số →</button>
@@ -351,7 +351,7 @@ export function PublicTeacherExamQrUnlockPageV53({ code, onNavigate }: { code: s
           <div style={{ fontSize: 12.5, color: "#78350f", marginTop: 2 }}>Đề đã tự ghim tạm 30 ngày trên máy. Nhập SĐT hoặc Email để lưu vĩnh viễn vào <b>Balo Đề Trên Lớp</b> &amp; nhận ngay +2 lượt xem Video 1080p!</div>
         </div>
         <div style={S.rowWrap(8)}>
-          <input value={accountLinkInput} onChange={(e) => setAccountLinkInput(e.target.value)} placeholder="Nhập SĐT hoặc Email của em" style={{ ...S.inp(), border: "1px solid #f59e0b" }} />
+          <input aria-label="Nhập SĐT hoặc Email của em" value={accountLinkInput} onChange={(e) => setAccountLinkInput(e.target.value)} placeholder="Nhập SĐT hoặc Email của em" style={{ ...S.inp(), border: "1px solid #f59e0b" }} />
           <button type="button" onClick={handleSavePermanentBackpack} style={S.btn("#d97706", "#fff", "none", "9px 14px", 9, 13)}>Ghim Vĩnh Viễn Vào Balo</button>
         </div>
       </section>
@@ -370,21 +370,21 @@ export function PublicDuoSplitPayMatchPageV53({ code, onNavigate }: { code: stri
           <h1 style={{ margin: "8px 0 6px", fontSize: 22, fontWeight: 900 }}>{duo.creatorName} rủ bạn ghép {duo.courseTitle}</h1>
           <p style={{ margin: 0, fontSize: 13.5, color: "#d1fae5" }}>Giá mua lẻ: <s>{fmtVnd(duo.soloPriceVnd)}/bạn</s> → Ghép đôi chỉ còn <strong style={{ color: "#fde047", fontSize: 17 }}>{fmtVnd(duo.halfPriceVnd)}/bạn</strong> (Tiết kiệm ngay {fmtVnd(duo.savedPerStudentVnd)} mỗi bạn · 2 tài khoản riêng độc lập · Còn {hrsLeft}h {minsLeft}p).</p>
         </div>
-        <div style={{ background: "#fff", padding: 10, borderRadius: 14, textAlign: "center" }} dangerouslySetInnerHTML={{ __html: duo.inviteQrSvg || "" }} />
+        <div style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", padding: 10, borderRadius: 14, textAlign: "center" }} dangerouslySetInnerHTML={{ __html: duo.inviteQrSvg || "" }} />
       </section>
       <section style={S.card("1.5px solid #cbd5e1")}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 12 }}>
-          <div style={{ padding: 14, borderRadius: 13, background: "#f0fdf4", border: "1.5px solid #86efac" }}>
+          <div style={{ padding: 14, borderRadius: 13, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", border: "1.5px solid #86efac" }}>
             <div style={{ fontSize: 12, fontWeight: 850, color: "#15803d" }}>SUẤT 1 · NGƯỜI MỞ PHÒNG</div>
-            <div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a", marginTop: 3 }}>{duo.creatorName}</div>
-            <div style={{ fontSize: 13, color: "#334155", marginTop: 4 }}>Phần đóng: <b>{fmtVnd(duo.halfPriceVnd)}</b> · Nội dung CK: <code>{duo.transferMemoA}</code></div>
+            <div style={{ fontSize: 16, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", marginTop: 3 }}>{duo.creatorName}</div>
+            <div style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))", marginTop: 4 }}>Phần đóng: <b>{fmtVnd(duo.halfPriceVnd)}</b> · Nội dung CK: <code>{duo.transferMemoA}</code></div>
           </div>
           <div style={{ padding: 14, borderRadius: 13, background: duo.partnerName ? "#f0fdf4" : "#eff6ff", border: `1.5px solid ${duo.partnerName ? "#86efac" : "#93c5fd"}` }}>
             <div style={{ fontSize: 12, fontWeight: 850, color: duo.partnerName ? "#15803d" : "#1d4ed8" }}>SUẤT 2 · {duo.partnerName ? "ĐÃ GHÉP THÀNH CÔNG" : "ĐANG CHỜ BẠN CÙNG LỚP"}</div>
             {duo.partnerName ? (
-              <><div style={{ fontSize: 16, fontWeight: 900, color: "#0f172a", marginTop: 3 }}>{duo.partnerName}</div><div style={{ fontSize: 13, color: "#334155", marginTop: 4 }}>Phần đóng: <b>{fmtVnd(duo.halfPriceVnd)}</b> · Nội dung CK: <code>{duo.transferMemoB}</code></div></>
+              <><div style={{ fontSize: 16, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", marginTop: 3 }}>{duo.partnerName}</div><div style={{ fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))", marginTop: 4 }}>Phần đóng: <b>{fmtVnd(duo.halfPriceVnd)}</b> · Nội dung CK: <code>{duo.transferMemoB}</code></div></>
             ) : (<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <input value={partnerName} onChange={(e) => setPartnerName(e.target.value)} placeholder="Nhập tên của bạn để nhận Suất 2..." style={{ ...S.inp(), flex: 1 }} />
+                <input aria-label="Nhập tên của bạn để nhận Suất 2..." value={partnerName} onChange={(e) => setPartnerName(e.target.value)} placeholder="Nhập tên của bạn để nhận Suất 2..." style={{ ...S.inp(), flex: 1 }} />
                 <button type="button" disabled={joining || partnerName.trim().length < 2} onClick={async () => { const cleanPartner = partnerName.trim();
                   if (cleanPartner.length < 2) { toast.error("Chưa nhập tên", "Bạn hãy nhập tên thật (ít nhất 2 ký tự) để nhận Suất 2."); return; }
                   setJoining(true); try {
@@ -395,7 +395,7 @@ export function PublicDuoSplitPayMatchPageV53({ code, onNavigate }: { code: stri
               </div>)}
           </div>
         </div>
-        <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 12, padding: "11px 14px", fontSize: 12.5, color: "#334155" }}>🛡️ {duo.walletFallbackPolicy}</div>
+        <div style={{ background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", borderRadius: 12, padding: "11px 14px", fontSize: 12.5, color: "var(--v6-text-secondary, rgb(51, 65, 85))" }}>🛡️ {duo.walletFallbackPolicy}</div>
         <div style={S.rowWrap(10)}>
           <button type="button" onClick={async () => { await copySafeV53(duo.zaloInviteText); toast.success("Đã chép tin nhắn mời bạn Zalo!", "Dán gửi cho bạn thân cùng lớp ngay nhé."); }} style={S.btn("#0284c7", "#fff", "none", "10px 16px", 11, 13)}>📲 Sao chép lời mời gửi Zalo cho bạn cùng bàn</button>
           <button type="button" onClick={() => onNavigate("/bang-gia")} style={S.btn("#fff", "#0f172a", "1px solid #0f172a", "10px 16px", 11, 13)}>Đến Cổng kích hoạt tài khoản →</button>
@@ -419,33 +419,33 @@ export function PublicParentDiagnosticReportPageV53({ token, onNavigate }: { tok
         <p style={{ margin: 0, fontSize: 13.5, color: "#dbeafe" }}>Mục tiêu kỳ thi: <b>{rep.targetExamLabel}</b> · Cam kết kỷ luật tự học: <b>{rep.weeklyCommitment}</b></p>
       </section>
       <section style={S.card()}>
-        <h2 style={{ margin: 0, fontSize: 17, fontWeight: 900, color: "#0f172a" }}>1. Bản đồ Điểm mạnh &amp; Lỗ hổng Kiến thức cần lấp ngay</h2>
+        <h2 style={{ margin: 0, fontSize: 17, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>1. Bản đồ Điểm mạnh &amp; Lỗ hổng Kiến thức cần lấp ngay</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
           {(rep.topics || []).map((t: any, idx: number) => { const st = BAND_META[t.band] ?? BAND_META.yellow!; return (
               <div key={idx} style={{ background: st.bg, border: `1.5px solid ${st.bd}`, borderRadius: 13, padding: "12px 14px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: 11.5, fontWeight: 900, color: st.fg }}>{st.badge}</span><strong style={{ fontSize: 14, color: st.fg }}>{t.masteryPercent}%</strong></div>
-                <div style={{ fontSize: 14, fontWeight: 850, color: "#0f172a", marginTop: 4 }}>{t.topic}</div>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}><span style={{ fontSize: 11.5, fontWeight: 900, color: st.fg }}>{st.badge}</span><strong style={{ fontSize: 14, color: st.fg }}>{t.masteryPercent}%</strong></div>
+                <div style={{ fontSize: 14, fontWeight: 850, color: "var(--v6-text-primary, rgb(15, 23, 42))", marginTop: 4 }}>{t.topic}</div>
                 <div style={{ fontSize: 12.5, color: "#475569", marginTop: 3 }}>{t.note}</div>
               </div>); })}
         </div>
       </section>
       {!nativeSafe && (<section style={S.card("2px solid #0284c7")}>
-          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 900, color: "#0f172a" }}>2. Lộ trình Học &amp; Luyện Đề Cả Năm Đề Xuất Cho Con (Quý Phụ huynh chọn gói phù hợp)</h2>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>2. Lộ trình Học &amp; Luyện Đề Cả Năm Đề Xuất Cho Con (Quý Phụ huynh chọn gói phù hợp)</h2>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
             {(rep.availablePackages || []).map((p: any) => { const on = p.key === rep.selectedPackage?.key; return (
                 <button key={p.key} type="button" onClick={() => setPkgKey(p.key)} style={{ textAlign: "left", padding: "12px 13px", borderRadius: 13, border: on ? "2px solid #0284c7" : "1px solid #cbd5e1", background: on ? "#f0f9ff" : "#fff", cursor: "pointer" }}>
-                  <div style={{ fontSize: 13, fontWeight: 850, color: "#0f172a" }}>{p.title}</div>
+                  <div style={{ fontSize: 13, fontWeight: 850, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{p.title}</div>
                   <div style={{ marginTop: 6, fontSize: 16, fontWeight: 900, color: "#0369a1" }}>{fmtVnd(p.priceVnd)} <s style={{ fontSize: 12, color: "#94a3b8", fontWeight: 600 }}>{fmtVnd(p.listPriceVnd)}</s></div>
                 </button>); })}
           </div>
-          <div style={{ ...S.rowWrap(16), background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 14, padding: "14px 16px", justifyContent: "space-between" }}>
-            <div style={{ flex: "1 1 420px", fontSize: 13, color: "#334155", lineHeight: 1.55 }}>
-              <div style={{ fontWeight: 900, color: "#0f172a", fontSize: 14.5 }}>🏛️ Đơn vị cung cấp chính danh: {rep.legalSeller?.legalName}</div>
+          <div style={{ ...S.rowWrap(16), background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", borderRadius: 14, padding: "14px 16px", justifyContent: "space-between", flexWrap: "wrap" as const }}>
+            <div style={{ flex: "1 1 420px", fontSize: 13, color: "var(--v6-text-secondary, rgb(51, 65, 85))", lineHeight: 1.55 }}>
+              <div style={{ fontWeight: 900, color: "var(--v6-text-primary, rgb(15, 23, 42))", fontSize: 14.5 }}>🏛️ Đơn vị cung cấp chính danh: {rep.legalSeller?.legalName}</div>
               <div>Giấy chứng nhận ĐKHKD số: <b>{rep.legalSeller?.registrationNumber}</b> · Nơi cấp: <b>{rep.legalSeller?.issuedBy}</b> (cấp ngày {rep.legalSeller?.issueDate})</div>
               <div>Hotline hỗ trợ Phụ huynh: <b>{rep.legalSeller?.contactPhone}</b> · Nội dung chuyển khoản tự động mở khóa: <code style={{ background: "#e0f2fe", padding: "2px 7px", borderRadius: 6, fontWeight: 900 }}>{rep.payment?.transferMemo}</code></div>
               <div style={{ marginTop: 8 }}><button type="button" onClick={() => onNavigate("/bang-gia")} style={S.btn("#0284c7", "#fff", "none", "9px 16px", 10, 13)}>Mở trang Thanh toán VietQR Chính thức ({fmtVnd(rep.selectedPackage?.priceVnd)}) →</button></div>
             </div>
-            {rep.payment?.vietQrSvg && (<div style={{ textAlign: "center", background: "#fff", padding: 10, borderRadius: 12, border: "1px solid #cbd5e1" }}>
+            {rep.payment?.vietQrSvg && (<div style={{ textAlign: "center", background: "var(--v6-bg-surface, rgb(255, 255, 255))", padding: 10, borderRadius: 12, border: "1px solid #cbd5e1" }}>
                 <div dangerouslySetInnerHTML={{ __html: rep.payment.vietQrSvg }} />
                 <small style={{ fontSize: 11, fontWeight: 800, color: "#0369a1" }}>Quét VietQR Napas 24/7</small>
               </div>)}
@@ -463,8 +463,8 @@ export function StorefrontGrowthActionStripV53({ onNavigate }: { onNavigate: (pa
           <div style={{ flex: "1 1 480px" }}><div style={{ fontSize: 13.5, fontWeight: 900, color: "#fde047" }}>{nudge.bannerHeadline}</div><div style={{ fontSize: 12.5, color: "#e2e8f0", marginTop: 2 }}>{nudge.bannerSubtext}</div></div>
           <button type="button" onClick={() => onNavigate("/thanh-toan")} style={S.btn("#fbbf24", "#0f172a")}>Khấu trừ 39.000đ · Chỉ bù {fmtVnd(nudge.netPayableVnd)} →</button>
         </div>)}
-      <div style={{ ...S.rowWrap(10), background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 15, padding: "10px 14px", justifyContent: "space-between" }}>
-        <span style={{ fontSize: 12.5, fontWeight: 850, color: "#0f172a" }}>🚀 Tiện ích mới V5.3: Máy tính Đồ thị SAT Bluebook miễn phí · Ghép đôi bạn cùng lớp tiết kiệm 30k–40k/bạn · Gửi phiếu năng lực nhờ Ba/Mẹ mở gói</span>
+      <div style={{ ...S.rowWrap(10), background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", borderRadius: 15, padding: "10px 14px", justifyContent: "space-between", flexWrap: "wrap" as const }}>
+        <span style={{ fontSize: 12.5, fontWeight: 850, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>🚀 Tiện ích mới V5.3: Máy tính Đồ thị SAT Bluebook miễn phí · Ghép đôi bạn cùng lớp tiết kiệm 30k–40k/bạn · Gửi phiếu năng lực nhờ Ba/Mẹ mở gói</span>
         <div style={S.rowWrap(8)}>
           <button type="button" onClick={() => onNavigate("/may-tinh-do-thi")} style={S.btn("#eff6ff", "#1d4ed8", "1px solid #2563eb", "7px 12px", 9, 12)}>📈 Máy tính Đồ thị SAT Bluebook</button>
           <button type="button" disabled={busy === "duo"} onClick={async () => { setBusy("duo");
@@ -485,7 +485,7 @@ export function InlineVideoCasioToggleButtonV53({ active, onToggle, onNavigateGr
     </div>); }
 export function SideBySideCasioPanelV53() { const [model, setModel] = useState<"580" | "880">("580"); return (
     <div style={{ background: "#020617", border: "1px solid rgba(148,163,184,0.35)", borderRadius: 14, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 6 }}>
         <div style={{ display: "flex", gap: 6 }}>
           {(["580", "880"] as const).map((m) => <button key={m} type="button" onClick={() => setModel(m)} style={S.btn(model === m ? "#10b981" : "rgba(255,255,255,0.12)", model === m ? "#052e16" : "#e2e8f0", "none", "4px 10px", 7, 11.5)}>fx-{m === "580" ? "580VN X" : "880BTG"}</button>)}
         </div>
@@ -498,7 +498,7 @@ export function SameLessonTrapReelSectionV53({ questionId, lesson, onNavigate }:
     fetchJsonV53(`/api/v53/trap-reel/${questionId}`).then((d) => { if (alive && Array.isArray(d?.items)) setItems(d.items); }).catch(() => {});
     return () => { alive = false; }; }, [questionId]); if (!items.length) return null; return (
     <section aria-label="Chuỗi lướt 5 câu bẫy cùng bài" style={{ ...S.hero("linear-gradient(135deg, #0f172a, #1e293b)"), flexDirection: "column", alignItems: "stretch" }}>
-      <div style={{ ...S.rowWrap(8), justifyContent: "space-between" }}>
+      <div style={{ ...S.rowWrap(8), justifyContent: "space-between", flexWrap: "wrap" as const }}>
         <div>
           <span style={{ fontSize: 11, fontWeight: 900, color: "#fbbf24" }}>🎞️ CHUỖI LƯỚT NHANH 5 CÂU HAY BẪY CÙNG BÀI ({lesson})</span>
           <h2 style={{ margin: "2px 0 0", fontSize: 16, fontWeight: 900 }}>Lướt tiếp câu tiếp theo để nắm trọn mọi góc bẫy của chuyên đề này</h2>

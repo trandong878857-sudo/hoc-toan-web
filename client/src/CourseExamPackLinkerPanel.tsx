@@ -110,7 +110,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
           <label className="library-field">
             <span>Kiểu sản phẩm khóa này</span>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={studio.course.productKind}
               onChange={(e) => { const nextKind = e.target.value as ProductKind; const nextShelf: StorefrontShelf = nextKind === "tripwire_pack" ? "tripwire"
                     : nextKind === "exam_pack" ? "exam_10_10"
@@ -124,7 +124,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
           </label>
           <label className="library-field">
             <span>Kệ trưng bày Mặt tiền Showroom</span>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={studio.course.storefrontShelf}
               onChange={(e) => saveMeta.mutate({ productKind: studio.course.productKind, storefrontShelf: e.target.value as StorefrontShelf,
                   targetSegment: (studio.course.targetSegment as TargetSegment) || "tn_7plus", }) }
@@ -137,7 +137,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
           </label>
           <label className="library-field">
             <span>Phân khúc kỳ thi mục tiêu</span>
-            <select
+            <select aria-label="Chọn tùy chọn"
               value={studio.course.targetSegment}
               onChange={(e) => saveMeta.mutate({ productKind: studio.course.productKind, storefrontShelf: studio.course.storefrontShelf,
                   targetSegment: e.target.value as TargetSegment, }) }
@@ -161,7 +161,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
           style={{ padding: 16, borderRadius: 14, border: "2px solid #2563eb", background: "var(--surface)", display: "flex", flexDirection: "column", gap: 12,
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
             <strong>
               Chọn {pickingSlot.variantRole === "original" ? "Đề chuẩn gốc" : "Đề tương tự đổi số 1–1"} cho Cặp đề #
               {String(pickingSlot.slotNumber).padStart(2, "0")}
@@ -185,7 +185,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
             >
               Thư viện đề thi ({studio.libraryExams.length})
             </button>
-            <input
+            <input aria-label="Gõ tên đề, trường hoặc khối lớp để lọc nhanh…"
               type="search"
               value={examSearch}
               onChange={(e) => setExamSearch(e.target.value)}
@@ -193,7 +193,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
               style={{ flex: "1 1 240px", padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)" }}
             />
           </div>
-          <select
+          <select aria-label="Chọn tùy chọn"
             size={Math.min(7, Math.max(3, filteredCandidates.length))}
             value={pickedExamId || ""}
             onChange={(e) => { const id = Number(e.target.value); setPickedExamId(id); const found = filteredCandidates.find((c) => c.id === id);
@@ -207,7 +207,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "center" }}>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.88rem" }}>
               <span>Thời gian làm bài (phút):</span>
-              <input
+              <input aria-label="Nhập nội dung"
                 type="number"
                 min={15}
                 max={180}
@@ -313,7 +313,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
                       >
                         <label style={{ display: "grid", gap: 4, fontSize: "0.82rem", fontWeight: 700 }}>
                           <span>Cách 1: Chọn từ Kho video hiện có ({studio.solutionVideos.length} video)</span>
-                          <select
+                          <select aria-label="Chọn tùy chọn"
                             value={selectedVideoId || ""}
                             onChange={(e) => { const vid = Number(e.target.value); setSelectedVideoId(vid);
                               const found = studio.solutionVideos.find((v) => v.id === vid); if (found) { setCustomVideoTitle(found.title);
@@ -329,7 +329,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
                           <label style={{ display: "grid", gap: 4, fontSize: "0.82rem", fontWeight: 700 }}>
                             <span>Tiêu đề video hiển thị cho học sinh</span>
-                            <input
+                            <input aria-label="VD: Chữa nhanh câu cực trị hàm hợp 30 giây"
                               value={customVideoTitle}
                               onChange={(e) => setCustomVideoTitle(e.target.value)}
                               placeholder="VD: Chữa nhanh câu cực trị hàm hợp 30 giây"
@@ -338,7 +338,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
                           </label>
                           <label style={{ display: "grid", gap: 4, fontSize: "0.82rem", fontWeight: 700 }}>
                             <span>Cách 2: Đường dẫn URL video (MP4 / YouTube / Blob)</span>
-                            <input
+                            <input aria-label="https://... hoặc /blobs/..."
                               value={customVideoUrl}
                               onChange={(e) => setCustomVideoUrl(e.target.value)}
                               placeholder="https://... hoặc /blobs/..."
@@ -380,7 +380,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
               border: "1px solid var(--border)", background: "var(--surface)", }}
           >
             { }
-            <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8 }}>
               <div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                   <span style={{ fontSize: "0.75rem", fontWeight: 850, color: "#2563eb", textTransform: "uppercase" }}>
@@ -425,7 +425,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
                       >
                         Thi thử ↗
                       </a>) : null}
-                    <button
+                    <button disabled={unlinkSlot.isPending}
                       type="button"
                       className="text-button muted"
                       onClick={() => unlinkSlot.mutate({ slotNumber: slot.slotNumber, variantRole: "original" })}
@@ -437,7 +437,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
             </div>
             { }
             <div
-              style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 8, paddingLeft: 12,
+              style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8, paddingLeft: 12,
                 borderLeft: "1px solid color-mix(in srgb, var(--border) 75%, transparent)", }}
             >
               <div>
@@ -483,7 +483,7 @@ export function CourseExamPackLinkerPanel({ courseId }: { courseId: number }) { 
                       >
                         Thi thử ↗
                       </a>) : null}
-                    <button
+                    <button disabled={unlinkSlot.isPending}
                       type="button"
                       className="text-button muted"
                       onClick={() => unlinkSlot.mutate({ slotNumber: slot.slotNumber, variantRole: "twin" })}

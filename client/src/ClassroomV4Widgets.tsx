@@ -1,5 +1,5 @@
 import { fetchWithTimeoutV605, recordHandledCatchV605, scheduleManagedTimeoutV605 } from "./runtimeSafetyV605";
-import { CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents"; import { shouldShowInAppBackButton } from "./nativeApp";
+import { CourseDiagnosticModalV5 } from "./ClassroomV5AdaptiveComponents"; 
 import React, { useEffect, useState } from "react"; import { MathText } from "./MathText"; import { CasioOpenButton, openCasioDrawer } from "./CasioDrawer";
 async function callV4Rpc(action: string, args: Record<string, any>): Promise<any> { const res = await fetchWithTimeoutV605("/actions", { method: "POST",
     credentials: "same-origin", headers: { "Content-Type": "application/json", "x-requested-with": "XMLHttpRequest" }, body: JSON.stringify({ action, args }),
@@ -34,13 +34,15 @@ export function FocusModeTopBarV4({ courseTitle, lessonTitle, activeStep, master
         boxShadow: "0 4px 14px rgba(15, 36, 29, 0.16)", }}
     >
       { }
-      {onExitFocusMode && (shouldShowInAppBackButton() || (typeof window !== "undefined" && window.history.length <= 2)) ? (
+      {onExitFocusMode ? (
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
         {(<button
             type="button"
             onClick={onExitFocusMode}
-            style={{ height: 32, background: "rgba(255,255,255,0.11)", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 9,
-              padding: "0 10px", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 4,
+            className="v6-focus-back-btn"
+            aria-label="Quay về sảnh khóa học"
+            style={{ minHeight: 44, minWidth: 74, background: "rgba(255,255,255,0.14)", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.28)", borderRadius: 10,
+              padding: "0 12px", fontSize: 13, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5,
             }}
           >
             ← Sảnh
@@ -71,7 +73,7 @@ export function FocusModeTopBarV4({ courseTitle, lessonTitle, activeStep, master
         {isFreeTrialFirstLesson && onRequestUnlockCourse ? (<button
             type="button"
             onClick={onRequestUnlockCourse}
-            style={{ height: 32, background: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d", borderRadius: 9, padding: "0 9px", fontSize: 11.5,
+            style={{ height: 44, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", border: "1px solid #fcd34d", borderRadius: 9, padding: "0 9px", fontSize: 11.5,
               fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap", }}
           >
             🔓 Mở khóa
@@ -79,7 +81,7 @@ export function FocusModeTopBarV4({ courseTitle, lessonTitle, activeStep, master
         {onOpenExamSlotsView ? (<button
             type="button"
             onClick={onOpenExamSlotsView}
-            style={{ height: 32, background: "rgba(16,185,129,0.2)", color: "#a7f3d0", border: "1px solid rgba(110,231,183,0.35)", borderRadius: 9,
+            style={{ height: 44, background: "rgba(16,185,129,0.2)", color: "#a7f3d0", border: "1px solid rgba(110,231,183,0.35)", borderRadius: 9,
               padding: "0 9px", fontSize: 11.5, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap", }}
           >
             📝 Phòng đề
@@ -88,14 +90,14 @@ export function FocusModeTopBarV4({ courseTitle, lessonTitle, activeStep, master
           type="button"
           className="lsp-hide-on-phone"
           onClick={onOpenFormulaDrawer}
-          style={{ height: 32, background: "#ecfdf5", color: "#065f46", border: "1px solid #6ee7b7", borderRadius: 9, padding: "0 10px", fontSize: 12,
+          style={{ height: 44, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", color: "#065f46", border: "1px solid #6ee7b7", borderRadius: 9, padding: "0 10px", fontSize: 12,
             fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap", }}
         >
           📐 Sổ tay
         </button>
         {tripwireWalletCreditVnd && tripwireWalletCreditVnd > 0 ? (<span
             className="lsp-hide-on-phone"
-            style={{ background: "#fef3c7", color: "#92400e", borderRadius: 999, padding: "3px 8px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", }}
+            style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", borderRadius: 999, padding: "3px 8px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", }}
           >
             Ví -{fmtVnd(tripwireWalletCreditVnd)}
           </span>) : null}
@@ -105,7 +107,7 @@ export function FocusModeTopBarV4({ courseTitle, lessonTitle, activeStep, master
           onClick={onToggleSyllabus}
           aria-label="Mở menu điều khiển và mục lục bài học"
           title="Mục lục bài học, Sổ tay công thức & Tùy chọn phòng học"
-          style={{ width: 36, height: 34, borderRadius: 10, background: "rgba(255,255,255,0.14)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.28)",
+          style={{ width: 36, height: 44, borderRadius: 10, background: "rgba(255,255,255,0.14)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.28)",
             display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", position: "relative", flexShrink: 0, }}
         >
           <TwoLineMenuIconSvg size={18} />
@@ -141,12 +143,12 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        style={{ width: "min(400px, 92vw)", height: "100%", background: "#ffffff", color: "#0f172a", display: "flex", flexDirection: "column",
+        style={{ width: "min(400px, 92vw)", height: "100%", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", display: "flex", flexDirection: "column",
           boxShadow: "-14px 0 38px rgba(15, 23, 42, 0.28)", }}
       >
         { }
         <div
-          style={{ padding: "14px 16px", background: "#0f241d", color: "#f8fafc", display: "flex", alignItems: "flex-start", justifyContent: "space-between",
+          style={{ padding: "14px 16px", background: "#0f241d", color: "#f8fafc", display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap" as const,
             gap: 10, }}
         >
           <div style={{ minWidth: 0 }}>
@@ -174,7 +176,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
             style={{ padding: "11px 13px", borderRadius: 12, background: lessonCompleted ? "#ecfdf5" : "#f8fafc",
               border: `1px solid ${lessonCompleted ? "#6ee7b7" : "#e2e8f0"}`, display: "grid", gap: 7, }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, fontWeight: 800 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", fontSize: 12.5, fontWeight: 800 }}>
               <span style={{ color: lessonCompleted ? "#047857" : "#1e293b" }}>
                 {lessonCompleted ? `✓ Đã đạt chuẩn qua bài (${masteryPct}%)`
                   : !hasAttemptedLesson ? "Tiến độ bài này: Chưa làm bài"
@@ -210,7 +212,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
             <button
               type="button"
               onClick={() => { onClose(); onOpenFormulaDrawer(); }}
-              style={{ padding: "10px 11px", borderRadius: 12, background: "#ecfdf5", border: "1px solid #6ee7b7", color: "#065f46", fontWeight: 800,
+              style={{ padding: "10px 11px", borderRadius: 12, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", border: "1px solid #6ee7b7", color: "#065f46", fontWeight: 800,
                 fontSize: 12.5, cursor: "pointer", textAlign: "left", }}
             >
               📐 Sổ tay Công thức
@@ -221,7 +223,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
             {onOpenOnePagePdf ? (<button
                 type="button"
                 onClick={() => { onClose(); onOpenOnePagePdf(); }}
-                style={{ padding: "10px 11px", borderRadius: 12, background: "#eff6ff", border: "1px solid #bfdbfe", color: "#1e40af", fontWeight: 800,
+                style={{ padding: "10px 11px", borderRadius: 12, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #bfdbfe", color: "#1e40af", fontWeight: 800,
                   fontSize: 12.5, cursor: "pointer", textAlign: "left", }}
               >
                 📄 Phiếu Tóm Tắt A4
@@ -231,7 +233,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
               </button>) : (<button
                 type="button"
                 onClick={() => { onClose(); if (onOpenCasioInline) onOpenCasioInline(); else openCasioDrawer(); }}
-                style={{ padding: "10px 11px", borderRadius: 12, background: "#f8fafc", border: "1px solid #cbd5e1", color: "#0f172a", fontWeight: 800,
+                style={{ padding: "10px 11px", borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #cbd5e1", color: "var(--v6-text-primary, rgb(15, 23, 42))", fontWeight: 800,
                   fontSize: 12.5, cursor: "pointer", textAlign: "left", }}
               >
                 🖩 Bàn máy Casio
@@ -245,7 +247,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
             <div style={{ fontSize: 11.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
               Chế độ bài tập &amp; lộ trình
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 11, background: "#f1f5f9" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: 4, borderRadius: 11, background: "var(--v6-bg-muted, rgb(241, 245, 249))" }}>
               <button
                 type="button"
                 onClick={() => { onSelectTier("sgk"); onClose(); }}
@@ -264,10 +266,10 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
               </button>
             </div>
             {v4Data?.hasElectiveChuyenDe ? (<label
-                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 11px", borderRadius: 10,
-                  background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 12.5, cursor: "pointer", }}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10, padding: "9px 11px", borderRadius: 10,
+                  background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", fontSize: 12.5, cursor: "pointer", }}
               >
-                <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                <span style={{ fontWeight: 700, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
                   Lớp em có học 3 Chuyên đề trên trường
                   <small style={{ display: "block", fontWeight: 500, color: "#64748b" }}>
                     Tắt sẽ không tính Chuyên đề vào % hoàn thành ({v4Data.countableLessonCount}/{v4Data.totalLessonCount} bài)
@@ -291,7 +293,7 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
           </div>
           { }
           <div style={{ display: "grid", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center" }}>
               <span style={{ fontSize: 11.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>
                 Mục lục khóa học
               </span>
@@ -302,15 +304,15 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
             {groupedSyllabus.map((grp, gIdx) => { const isExpanded = Boolean(expandedChapters[gIdx]);
               const doneInGrp = grp.lessons.filter((l: any) => l.lessonCompleted).length; return (<div
                   key={gIdx}
-                  style={{ border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", background: "#ffffff", }}
+                  style={{ border: "1px solid #e2e8f0", borderRadius: 12, overflow: "hidden", background: "var(--v6-bg-surface, rgb(255, 255, 255))", }}
                 >
                   <button
                     type="button"
                     onClick={() => setExpandedChapters((p) => ({ ...p, [gIdx]: !isExpanded }))}
                     style={{ width: "100%", padding: "10px 12px", background: isExpanded ? "#f0fdf4" : "#f8fafc", border: "none", display: "flex",
-                      alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "pointer", textAlign: "left", }}
+                      alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8, cursor: "pointer", textAlign: "left", }}
                   >
-                    <strong style={{ fontSize: 12.5, color: "#0f172a", lineHeight: 1.35 }}>
+                    <strong style={{ fontSize: 12.5, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.35 }}>
                       {typeof grp.chapterTitle === "string" && (grp.chapterTitle.includes("$") || grp.chapterTitle.includes("\\"))
                         ? <MathText>{grp.chapterTitle}</MathText>
                         : grp.chapterTitle}
@@ -325,11 +327,11 @@ export function FocusControlDrawerV4({ open, onClose, meta, tier, enrolledTier: 
                             type="button"
                             onClick={() => { onSelectLesson(Number(les.lessonId)); onClose(); }}
                             style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 9,
-                              border: `1px solid ${isCur ? "#0b6b4f" : "transparent"}`, background: isCur ? "#ecfdf5" : "transparent", color: "#0f172a",
+                              border: `1px solid ${isCur ? "#0b6b4f" : "transparent"}`, background: isCur ? "#ecfdf5" : "transparent", color: "var(--v6-text-primary, rgb(15, 23, 42))",
                               cursor: "pointer", }}
                           >
                             <span
-                              style={{ width: 24, height: 24, borderRadius: 999, background: les.lessonCompleted ? "#059669" : isCur ? "#0b6b4f" : "#f1f5f9",
+                              style={{ width: 24, height: 44, borderRadius: 999, background: les.lessonCompleted ? "#059669" : isCur ? "#0b6b4f" : "#f1f5f9",
                                 color: les.lessonCompleted || isCur ? "#ffffff" : "#334155", fontSize: 11.5, fontWeight: 800, display: "inline-flex",
                                 alignItems: "center", justifyContent: "center", flexShrink: 0, }}
                             >
@@ -363,12 +365,12 @@ export function FormulaHandbookDrawerV4({ open, onClose, contextualCards = [], a
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        style={{ width: "min(520px, 94vw)", height: "100%", background: "#ffffff", color: "#0f172a", display: "flex", flexDirection: "column",
+        style={{ width: "min(520px, 94vw)", height: "100%", background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "var(--v6-text-primary, rgb(15, 23, 42))", display: "flex", flexDirection: "column",
           boxShadow: "-12px 0 36px rgba(15, 23, 42, 0.25)", }}
       >
         <div
-          style={{ padding: "14px 16px", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
-            background: "#f8fafc", }}
+          style={{ padding: "14px 16px", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10,
+            background: "var(--v6-bg-subtle, rgb(248, 250, 252))", }}
         >
           <div>
             <strong style={{ fontSize: 15.5, color: "#065f46" }}>
@@ -401,7 +403,7 @@ export function FormulaHandbookDrawerV4({ open, onClose, contextualCards = [], a
               📚 Đủ 12 Chủ đề ({allCards.length})
             </button>
           </div>
-          <input
+          <input aria-label="Tìm nhanh: tiệm cận xiên, tứ phân vị, Bayes, Dijkstra, chỏm cầu..."
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -412,7 +414,7 @@ export function FormulaHandbookDrawerV4({ open, onClose, contextualCards = [], a
         <div style={{ flex: 1, overflowY: "auto", padding: 16, display: "grid", gap: 14, alignContent: "start" }}>
           {filtered.map((card) => (<article
               key={card.topicCode}
-              style={{ border: "1px solid #cbd5e1", borderRadius: 14, padding: 14, background: "#ffffff", display: "grid", gap: 10, }}
+              style={{ border: "1px solid #cbd5e1", borderRadius: 14, padding: 14, background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "grid", gap: 10, }}
             >
               <div>
                 <span
@@ -421,16 +423,16 @@ export function FormulaHandbookDrawerV4({ open, onClose, contextualCards = [], a
                 >
                   {card.gradeScope}
                 </span>
-                <h3 style={{ margin: 0, fontSize: 14.5, color: "#0f172a" }}>{card.title}</h3>
+                <h3 style={{ margin: 0, fontSize: 14.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{card.title}</h3>
                 {card.subtitle ? <small style={{ color: "#64748b" }}>{card.subtitle}</small> : null}
               </div>
               <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
                 {(card.formulasTex ?? []).map((f: any, idx: number) => (<div
                     key={idx}
-                    style={{ padding: "8px 10px", borderRadius: 10, background: "#f8fafc", border: "1px solid #e2e8f0", minWidth: 0, maxWidth: "100%",
+                    style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", minWidth: 0, maxWidth: "100%",
                       overflowX: "auto", }}
                   >
-                    <div style={{ fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 4 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "var(--v6-text-secondary, rgb(51, 65, 85))", marginBottom: 4 }}>
                       {f.label}
                     </div>
                     {splitCompoundFormulaTexForDrawer(String(f.tex ?? "")).map((subTex, sIdx) => (
@@ -441,12 +443,12 @@ export function FormulaHandbookDrawerV4({ open, onClose, contextualCards = [], a
                   </div>))}
               </div>
               {card.casioTipTex ? (<div
-                  style={{ padding: "8px 10px", borderRadius: 10, background: "#eff6ff", border: "1px solid #bfdbfe", fontSize: 12.5, color: "#1e3a8a", }}
+                  style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", border: "1px solid #bfdbfe", fontSize: 12.5, color: "#1e3a8a", }}
                 >
                   <b>🧮 Bấm nhanh Casio:</b> <MathText>{String(card.casioTipTex)}</MathText>
                 </div>) : null}
               {card.fastTrickNote ? (<div
-                  style={{ padding: "8px 10px", borderRadius: 10, background: "#fffbeb", border: "1px solid #fde68a", fontSize: 12.5, color: "#92400e", }}
+                  style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #fde68a", fontSize: 12.5, color: "#92400e", }}
                 >
                   <b>⚡ Mẹo tránh bẫy mất 0,25đ:</b> <MathText>{String(card.fastTrickNote)}</MathText>
                 </div>) : null}
@@ -473,7 +475,7 @@ export function ScaffoldedEssayThreeStepsCardV4({ initialTwin, courseId, lessonI
       setInputs({ 1: "", 2: "", 3: "" }); setPassedMap({ 1: false, 2: false, 3: false }); setHintsMap({ 1: null, 2: null, 3: null }); setFeedbackMap({});
     } finally { setSwapping(false); } }; return (<section
       aria-label="Bài tập Tự luận 3 Chốt Bước & Đổi số 1-1"
-      style={{ border: "2px solid #0b6b4f", borderRadius: 16, padding: 16, background: "#f0fdf4", display: "grid", gap: 12, marginBottom: 14, }}
+      style={{ border: "2px solid #0b6b4f", borderRadius: 16, padding: 16, background: "var(--v6-bg-green-soft, rgb(240, 253, 244))", display: "grid", gap: 12, marginBottom: 14, }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
         <div>
@@ -483,7 +485,7 @@ export function ScaffoldedEssayThreeStepsCardV4({ initialTwin, courseId, lessonI
           >
             ✍️ Tự luận Chốt 3 Bước Trên Giấy Nháp · Đề #{twin.seed}
           </span>
-          <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}><MathText>{String(twin.title ?? "")}</MathText></h4>
+          <h4 style={{ margin: 0, fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}><MathText>{String(twin.title ?? "")}</MathText></h4>
           <small style={{ color: "#047857", fontWeight: 700 }}><MathText>{String(twin.dangLabel ?? "")}</MathText></small>
         </div>
         <button
@@ -496,7 +498,7 @@ export function ScaffoldedEssayThreeStepsCardV4({ initialTwin, courseId, lessonI
           🔄 {swapping ? "Đang sinh số mới..." : "Đổi số 1–1 câu tương tự mới"}
         </button>
       </div>
-      <div style={{ padding: 12, borderRadius: 12, background: "#ffffff", border: "1px solid #bbf7d0" }}>
+      <div style={{ padding: 12, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1px solid #bbf7d0" }}>
         <MathText>{twin.promptTex}</MathText>
       </div>
       <div style={{ display: "grid", gap: 10 }}>
@@ -506,15 +508,15 @@ export function ScaffoldedEssayThreeStepsCardV4({ initialTwin, courseId, lessonI
               style={{ padding: 12, borderRadius: 12, background: isPassed ? "#ecfdf5" : isLocked ? "#f8fafc" : "#ffffff",
                 border: `1.5px solid ${isPassed ? "#10b981" : "#cbd5e1"}`, opacity: isLocked ? 0.65 : 1, display: "grid", gap: 6, }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <strong style={{ fontSize: 13.5, color: "#0f172a", lineHeight: 1.5 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, alignItems: "center", gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.5 }}>
                   {isPassed ? "✅ " : "⬜ "}
                   <MathText>{String(st.promptLabel ?? "")}</MathText>
                 </strong>
                 {isPassed ? (<span style={{ fontSize: 12, fontWeight: 800, color: "#059669" }}>Đã khớp nháp</span>) : null}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <input
+                <input aria-label="Nhập nội dung"
                   type="text"
                   inputMode="decimal"
                   disabled={isLocked || isPassed}
@@ -537,21 +539,21 @@ export function ScaffoldedEssayThreeStepsCardV4({ initialTwin, courseId, lessonI
                   {feedbackMap[idx]}
                 </div>) : null}
               {!isPassed && hintsMap[idx] ? (<div
-                  style={{ padding: "8px 10px", borderRadius: 9, background: "#fffbeb", border: "1px solid #fde68a", fontSize: 12.5, color: "#92400e", }}
+                  style={{ padding: "8px 10px", borderRadius: 9, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #fde68a", fontSize: 12.5, color: "#92400e", }}
                 >
                   <b>💡 Gợi ý dẫn dắt riêng Bước {idx}:</b> <MathText>{hintsMap[idx] || ""}</MathText>
                 </div>) : null}
             </div>); })}
       </div>
       {allCompleted ? (<div
-          style={{ padding: 14, borderRadius: 12, background: "#ffffff", border: "2px solid #10b981", display: "grid", gap: 8, }}
+          style={{ padding: 14, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "2px solid #10b981", display: "grid", gap: 8, }}
         >
           <strong style={{ color: "#047857", fontSize: 14.5 }}>
             🏆 Hoàn tất cả 3 bước! Đối chiếu Bài trình bày mẫu 10/10đ & Barem tránh mất 0,25đ:
           </strong>
           <MathText>{twin.fullModelSolutionTex}</MathText>
           {(twin.deductionWarnings ?? []).length > 0 ? (<div
-              style={{ padding: "8px 10px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", fontSize: 12.5, color: "#991b1b", }}
+              style={{ padding: "8px 10px", borderRadius: 10, background: "var(--v6-bg-red-soft, rgb(254, 242, 242))", border: "1px solid #fecaca", fontSize: 12.5, color: "#991b1b", }}
             >
               <b>⚠️ Lưu ý barem trừ 0,25đ trên giấy thi:</b>
               <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
@@ -578,13 +580,13 @@ export function QuestionReportIssueButtonV4({ courseId, lessonId, questionId, qu
         ⚑ Báo đề/đáp án sai
       </button>
       {open ? (<div
-          style={{ marginTop: 6, padding: 12, borderRadius: 12, background: "#ffffff", border: "1.5px solid #cbd5e1",
-            boxShadow: "0 10px 25px rgba(15,23,42,0.14)", display: "grid", gap: 8, minWidth: 270, zIndex: 40, }}
+          style={{ marginTop: 6, padding: 12, borderRadius: 12, background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #cbd5e1",
+            boxShadow: "0 10px 25px rgba(15,23,42,0.14)", display: "grid", gap: 8, minWidth: 270, maxWidth: "100%" as const, zIndex: 40, }}
         >
-          <strong style={{ fontSize: 12.5, color: "#0f172a" }}>
+          <strong style={{ fontSize: 12.5, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>
             ⚑ Gửi báo lỗi câu này thẳng về Hộp thư Thầy Đông
           </strong>
-          <select
+          <select aria-label="Chọn tùy chọn"
             value={reasonCode}
             onChange={(e) => setReasonCode(e.target.value)}
             style={{ padding: "6px 8px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
@@ -594,7 +596,7 @@ export function QuestionReportIssueButtonV4({ courseId, lessonId, questionId, qu
             <option value="legacy_cf">Bảng thống kê còn cột cf sách cũ</option>
             <option value="unclear_solution">Lời giải khó hiểu, cần giải thích thêm</option>
           </select>
-          <input
+          <input aria-label="Ghi chú thêm (VD: đáp án đúng phải là 41/100)..."
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -640,7 +642,7 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
       {zone1.length > 0 ? (<section
           className="data-panel"
           aria-label="Vùng 1: Phòng học các khóa đã mở của em"
-          style={{ border: "2px solid #0b6b4f", background: "#f0fdf4" }}
+          style={{ border: "2px solid #0b6b4f", background: "var(--v6-bg-green-soft, rgb(240, 253, 244))" }}
         >
           <div className="panel-head">
             <div>
@@ -653,9 +655,9 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
           >
             {zone1.map((c: any) => (<article
                 key={c.courseId}
-                style={{ background: "#ffffff", border: "1.5px solid #86efac", borderRadius: 14, padding: 14, display: "grid", gap: 8, }}
+                style={{ background: "var(--v6-bg-surface, rgb(255, 255, 255))", border: "1.5px solid #86efac", borderRadius: 14, padding: 14, display: "grid", gap: 8, }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 6, alignItems: "center" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 6, alignItems: "center" }}>
                   <span
                     style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#dcfce7", color: "#166534", }}
                   >
@@ -663,16 +665,16 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
                   </span>
                   <small style={{ color: "#047857", fontWeight: 700 }}>{c.weeklyScheduleLabel}</small>
                 </div>
-                <strong style={{ fontSize: 15, color: "#0f172a" }}>{c.title}</strong>
+                <strong style={{ fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))" }}>{c.title}</strong>
                 {c.tier2IntegratedLabel ? (<div style={{ fontSize: 11.5, fontWeight: 700, color: "#0f766e" }}>
                     ✨ {c.tier2IntegratedLabel}
                   </div>) : null}
                 {c.v5AdaptiveSummary?.isPaused ? (
-                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "#1d4ed8", background: "#eff6ff", padding: "4px 8px", borderRadius: 8 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "#1d4ed8", background: "var(--v6-bg-blue-soft, rgb(239, 246, 255))", padding: "4px 8px", borderRadius: 8 }}>
                     ⏸ Đang bảo lưu tạm thời (tự cộng bù hạn dùng)
                   </div>) : null}
                 {c.v5AdaptiveSummary?.hasDiagnostic ? (<div
-                    style={{ padding: "6px 9px", borderRadius: 9, background: "#ecfdf5", border: "1px solid #a7f3d0", fontSize: 12, color: "#065f46",
+                    style={{ padding: "6px 9px", borderRadius: 9, background: "var(--v6-bg-emerald-soft, rgb(236, 253, 245))", border: "1px solid #a7f3d0", fontSize: 12, color: "#065f46",
                       display: "grid", gap: 2, }}
                   >
                     <b>
@@ -683,7 +685,7 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
                       🔴 {c.v5AdaptiveSummary.redCount} Đỏ · 🟡 {c.v5AdaptiveSummary.amberCount} Vàng · 🟢 {c.v5AdaptiveSummary.greenCount} Xanh
                     </span>
                   </div>) : c.productKind !== "tripwire_pack" ? (<div
-                    style={{ padding: "5px 9px", borderRadius: 9, background: "#fffbeb", border: "1px solid #fde68a", fontSize: 11.5, color: "#92400e",
+                    style={{ padding: "5px 9px", borderRadius: 9, background: "var(--v6-bg-amber-soft, rgb(255, 251, 235))", border: "1px solid #fde68a", fontSize: 11.5, color: "#92400e",
                       fontWeight: 700, }}
                   >
                     🎯 Chưa làm Bài Test Chẩn Đoán Đầu Khóa — bấm Test để hệ thống xếp lộ trình tăng điểm
@@ -731,25 +733,25 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
           >
             {zone2.map((c: any) => (<article
                 key={c.courseId}
-                style={{ border: "1px solid #cbd5e1", borderRadius: 15, padding: 15, background: "#ffffff", display: "flex", flexDirection: "column",
-                  justifyContent: "space-between", gap: 10, }}
+                style={{ border: "1px solid #cbd5e1", borderRadius: 15, padding: 15, background: "var(--v6-bg-surface, rgb(255, 255, 255))", display: "flex", flexDirection: "column",
+                  justifyContent: "space-between", flexWrap: "wrap" as const, gap: 10, }}
               >
                 <div style={{ display: "grid", gap: 6 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <span
-                      style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#f1f5f9", color: "#334155", }}
+                      style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "var(--v6-bg-muted, rgb(241, 245, 249))", color: "var(--v6-text-secondary, rgb(51, 65, 85))", }}
                     >
                       {c.grade}
                     </span>
                     {c.returningDiscountPct > 0 && !hideDirectPrices ? (<span
-                        style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#fef3c7", color: "#92400e", }}
+                        style={{ fontSize: 11.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "var(--v6-bg-surface, rgb(255, 255, 255))", color: "#92400e", }}
                       >
                         🎁 Học viên cũ -{c.returningDiscountPct}%
                       </span>) : c.badgeText ? (<span style={{ fontSize: 11.5, fontWeight: 700, color: "#0b6b4f" }}>{c.badgeText}</span>) : null}
                   </div>
-                  <strong style={{ fontSize: 15, color: "#0f172a", lineHeight: 1.35 }}>{c.title}</strong>
+                  <strong style={{ fontSize: 15, color: "var(--v6-text-primary, rgb(15, 23, 42))", lineHeight: 1.35 }}>{c.title}</strong>
                   {c.tier2IntegratedLabel ? (
-                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#0f766e", background: "#f0fdfa", padding: "3px 8px", borderRadius: 8 }}>
+                    <span style={{ fontSize: 11.5, fontWeight: 800, color: "#0f766e", background: "var(--v6-bg-surface, rgb(255, 255, 255))", padding: "3px 8px", borderRadius: 8 }}>
                       ✨ {c.tier2IntegratedLabel}
                     </span>) : null}
                   { }
@@ -758,7 +760,7 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
                   </ul>
                 </div>
                 <div style={{ display: "grid", gap: 8, paddingTop: 6, borderTop: "1px dashed #e2e8f0" }}>
-                  {!hideDirectPrices ? (<div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                  {!hideDirectPrices ? (<div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap" as const, gap: 8 }}>
                       <div>
                         <strong style={{ fontSize: 17, color: "#0b6b4f" }}>{fmtVnd(c.returningPriceVnd)}</strong>
                         {c.listPriceVnd > c.returningPriceVnd ? (<small style={{ marginLeft: 6, textDecoration: "line-through", color: "#94a3b8" }}>
@@ -801,13 +803,13 @@ export function TwoZoneClassroomLobbyV4({ accessCode, sessionToken, studentGrade
           { }
           {(accessCode || sessionToken) ? (<form
               onSubmit={(e) => void handleClaimBackupOrder(e)}
-              style={{ marginTop: 14, padding: 12, borderRadius: 12, background: "#f8fafc", border: "1px solid #e2e8f0", display: "flex", flexWrap: "wrap",
+              style={{ marginTop: 14, padding: 12, borderRadius: 12, background: "var(--v6-bg-subtle, rgb(248, 250, 252))", border: "1px solid #e2e8f0", display: "flex", flexWrap: "wrap",
                 alignItems: "center", gap: 8, }}
             >
-              <span style={{ fontSize: 12.5, color: "#334155", fontWeight: 700 }}>
+              <span style={{ fontSize: 12.5, color: "var(--v6-text-secondary, rgb(51, 65, 85))", fontWeight: 700 }}>
                 🔑 Phụ huynh thanh toán nhầm Email khác? Nhập Mã đơn dự phòng trong biên lai để mở ngay:
               </span>
-              <input
+              <input aria-label="VD: HGHD8899"
                 type="text"
                 value={backupOrderCode}
                 onChange={(e) => setBackupOrderCode(e.target.value.toUpperCase())}
