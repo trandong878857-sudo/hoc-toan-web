@@ -9948,6 +9948,79 @@ Giáo viên vừa nói: “${text}”`, schema: z.object({ reply: z.string().max
           console.warn("[getCourseOrPackPreview] fallback exam_pack count warning:", err);
         }
       }
+      // [V6.0.6] Chuẩn hóa số câu Gói 20 Đề Digital SAT đúng 20 đề chuẩn = 880 câu
+      const isDigitalSatPackV606 =
+        (/digital\s*sat|\bsat\s*math/i.test(course.title) || /digital_sat|\bsat\b/i.test(String((course as any).targetSegment ?? ""))) &&
+        !/v-?sat/i.test(course.title);
+      if (isDigitalSatPackV606 && totalQuestionsOut > 880) {
+        totalLessonsOut = 20;
+        totalQuestionsOut = 880;
+      }
+      // [V6.0.6] Fallback preview from lesson_v4_blueprints & bank_questions for KNTT / Tripwire courses (#18, #21, #26, #27, #28)
+      if (totalQuestionsOut === 0 || previewFive.length === 0) {
+        const rawSqlPreview = extractRawSqliteV603(db);
+        if (rawSqlPreview) {
+          try {
+            const prepPv = (q: string) => (rawSqlPreview.prepare ?? rawSqlPreview.query)!.call(rawSqlPreview, q);
+            const bpRows = prepPv("SELECT title, mandatory_pack_json FROM lesson_v4_blueprints WHERE course_id = ? AND status = 'published' ORDER BY position ASC, id ASC").all(course.id) as Array<any>;
+            if (bpRows.length > 0) {
+              if (totalLessonsOut === 0) totalLessonsOut = bpRows.length;
+              let bpQTotal = 0;
+              for (const bp of bpRows) {
+                const pack = safeParseJsonV605(String(bp.mandatory_pack_json || "[]"));
+                if (Array.isArray(pack)) {
+                  bpQTotal += Math.max(pack.length, 12);
+                  if (previewFive.length < 5) {
+                    for (const item of pack) {
+                      if (previewFive.length >= 5) break;
+                      if (String(item?.questionType ?? "multiple_choice") === "multiple_choice" && Array.isArray(item?.options) && item.options.length >= 4) {
+                        const ansChar = String(item.answerTex ?? "A").trim().toUpperCase().replace(/[^A-D]/g, "")[0] ?? "A";
+                        previewFive.push({
+                          id: Number(item.bankQuestionId ?? item.id ?? (950000 + previewFive.length)),
+                          promptTex: String(item.promptTex ?? ""),
+                          options: item.options.slice(0, 4).map((o: unknown) => String(o ?? "").replace(/^\s*[A-D][.)]\s*/, "").trim()),
+                          correctIndex: Math.max(0, "ABCD".indexOf(ansChar)),
+                          explanationTex: String(item.explanationTex ?? ""),
+                          topic: String(bp.title ?? course.title),
+                        });
+                        if (!previewLessonTitle || previewLessonTitle === course.title) previewLessonTitle = String(bp.title ?? course.title);
+                      }
+                    }
+                  }
+                }
+              }
+              if (totalQuestionsOut === 0) totalQuestionsOut = bpQTotal;
+            }
+            if (totalQuestionsOut === 0 || previewFive.length === 0) {
+              const gNum = /\b(10|11|12)\b/.exec(course.grade + " " + course.title)?.[1] ?? "12";
+              const gLabel = `Lớp ${gNum}`;
+              const cntRow = prepPv("SELECT COUNT(*) AS cnt FROM bank_questions WHERE (grade = ? OR grade = ?) AND COALESCE(owner_id, 0) = 0").get(gLabel, gNum) as any;
+              if (totalQuestionsOut === 0) {
+                totalQuestionsOut = Math.max(Number(cntRow?.cnt ?? 0) > 0 ? Math.min(Number(cntRow.cnt), Math.max(12, totalLessonsOut * 12)) : 120, previewFive.length);
+              }
+              if (previewFive.length === 0) {
+                const sampleBq = prepPv(
+                  "SELECT id, prompt_tex, options_json, answer_tex, explanation_tex, lesson FROM bank_questions WHERE (grade = ? OR grade = ?) AND question_type = 'multiple_choice' AND COALESCE(owner_id, 0) = 0 ORDER BY COALESCE(level, 2) ASC, id DESC LIMIT 5"
+                ).all(gLabel, gNum) as Array<any>;
+                for (const sq of sampleBq) {
+                  const arr = safeParseJsonV605(String(sq.options_json || "[]"));
+                  if (Array.isArray(arr) && arr.length >= 4) {
+                    const ansChar = String(sq.answer_tex ?? "A").trim().toUpperCase().replace(/[^A-D]/g, "")[0] ?? "A";
+                    previewFive.push({
+                      id: Number(sq.id),
+                      promptTex: String(sq.prompt_tex ?? ""),
+                      options: arr.slice(0, 4).map((o: unknown) => String(o ?? "").replace(/^\s*[A-D][.)]\s*/, "").trim()),
+                      correctIndex: Math.max(0, "ABCD".indexOf(ansChar)),
+                      explanationTex: String(sq.explanation_tex ?? ""),
+                      topic: String(sq.lesson ?? gLabel),
+                    });
+                  }
+                }
+              }
+            }
+          } catch (_errPv606) { recordHandledCatchV605(_errPv606); }
+        }
+      }
       let realAttemptCount = 0; if (lessonIds.length > 0) {
         const attRows = await db .select({ id: schema.quizAttempts.id }) .from(schema.quizAttempts) .where(inArray(schema.quizAttempts.lessonId, lessonIds));
         if (attRows.length >= 10) realAttemptCount = attRows.length; }
